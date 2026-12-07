@@ -41,6 +41,7 @@ enum WorldVertexFlag : uint32_t {
 	/** Reconstructed Tristram house (walls, roofs): the fallback the host shows when the camera turns off the art's angle. */
 	kVertexTownHouse = 1U << 7,
 	kVertexDungeonGrate = 1U << 16, // retain the iron geometry when the host replaces masonry
+	kVertexStairs = 1U << 17,       // stair treads and risers (the host's D2R env re-textures them with the floor)
 };
 
 constexpr uint32_t PackVertexFlags(uint32_t flags, float albedoScale = 1.0F)
@@ -73,7 +74,8 @@ struct LevelGeometry {
 	std::vector<uint8_t> atlasRgba; // atlasWidth * atlasHeight * 4
 	/** Mip levels 1.. of the atlas (each half the size of the previous), box-filtered per 2 x 2 block. */
 	std::vector<std::vector<uint8_t>> atlasMips;
-	/** Stairs per cell: 0 none, +1 up, -1 down; stairsDir is the index of the climb direction (+x, -x, +z, -z). */
+	/** Stairs per cell: 0 none, +1 up, -1 down, 2 Cathedral up (rounded landing and flight); stairsDir is the index of the
+	 * climb direction (+x, -x, +z, -z). */
 	std::array<int8_t, kGridSize * kGridSize> stairs {};
 	std::array<uint8_t, kGridSize * kGridSize> stairsDir {};
 	std::array<uint32_t, kGridSize * kGridSize> occluders {}; // [y * 112 + x]

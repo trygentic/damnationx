@@ -61,6 +61,7 @@ EMSCRIPTEN_KEEPALIVE void dx_host_set_render_mode(HostRenderMode mode) { HostSet
 EMSCRIPTEN_KEEPALIVE HostRenderMode dx_host_get_render_mode() { return HostGetRenderMode(); }
 EMSCRIPTEN_KEEPALIVE void dx_host_set_usage_graphics(const char * fields) { HostSetUsageGraphics(fields); }
 EMSCRIPTEN_KEEPALIVE uint32_t dx_host_installed_packs() { return HostInstalledPacks(); }
+EMSCRIPTEN_KEEPALIVE uint32_t dx_host_hd_graphics_on() { return HostHdGraphicsOn() ? 1 : 0; }
 EMSCRIPTEN_KEEPALIVE const char * dx_host_hd_directory() { return HostHdDirectory(); }
 EMSCRIPTEN_KEEPALIVE const HostHdFrame * dx_host_hd_snapshot() { return &HostHdSnapshot(); }
 EMSCRIPTEN_KEEPALIVE const HostWorldFrame * dx_host_world_snapshot() { return &HostWorldSnapshot(); }

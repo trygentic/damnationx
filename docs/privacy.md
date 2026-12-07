@@ -108,3 +108,27 @@ For deletion requests about lobby records, email privacy@trygentic.ai. For
 questions, email that address or ask in the Discord at
 https://discord.gg/trygentic. Removing local saves and settings is done
 through your device or browser storage controls.
+
+## Crash reports
+
+Release builds of the game and of its own launcher send crash and error reports
+to Sentry, a crash reporting service in the United States, so we can find and
+fix bugs. They send them only when the Unrest launcher started them after you
+accepted the Unrest Terms of Service, which list crash reports (version 2 and
+later). Started any other way, including in the browser, they never send one.
+`DAMNATIONX_CRASH_REPORTS=0` in the game's environment turns them off.
+
+A report contains:
+
+- the error, or the crash with the code that was running (a stack trace);
+- the release, the operating system, the processor type and the device model;
+- on macOS and Windows, when the game itself crashes, a minidump: a copy of part
+  of the game's memory at that moment. It can hold file paths on your computer,
+  which may contain your user name, and other data the game had in memory;
+- the time of the crash.
+
+A report contains no install ID, account, computer name or network address, and
+your home folder reads `~` wherever it appears in the report's text (not inside
+a minidump). Sentry sees your network address when a report arrives and does
+not store it. Sentry deletes reports after at most 90 days. Linux builds send
+errors and panics only, never a minidump.

@@ -36,6 +36,7 @@ extern "C" jint JNI_OnLoad(JavaVM *, void *);
 #include "dvlnet/async_runtime.h"
 #include "d2sound/d2sound_core.hpp"
 #include "engine/assets.hpp"
+#include "engine/render/hd_graphics.hpp"
 #include "engine/render/hd_sprites.hpp"
 #include "engine/sound.h"
 #include "headless_mode.hpp"
@@ -455,6 +456,11 @@ void HostSetUsageGraphics(const char *fields)
 uint32_t HostInstalledPacks()
 {
 	return InstalledPacks();
+}
+
+bool HostHdGraphicsOn()
+{
+	return InstalledPacks() != 0 && HdGraphicsEnabled();
 }
 
 const char *HostHdDirectory()

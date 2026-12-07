@@ -18,7 +18,13 @@ beside the executable when importer recipes are included.
    ready to join that game: the next Play passes `damnationx://join/GAME_ID` to the game.
    Resume Save is off while a join is pending, and a start that fails keeps the join.
    The Unrest launcher uses it for its DamnationX lobby and for join links
-   (`unrest://join/damnationx/GAME_ID`). Neither the launcher nor the game registers a
+   (`unrest://join/damnationx/GAME_ID`). `--play` starts the game at once with the
+   saved options and opens no launcher window; the launcher stays in the
+   background while the game runs (it also runs the Awaken companion) and quits
+   with it. The window opens instead when setup needs attention, the asset check
+   takes over 10 seconds, or the game does not start or exits with an error.
+   Unrest passes it to a launcher that prints `unrest-contract direct-play-v1`,
+   and opens this window for settings with `--page options`. Neither the launcher nor the game registers a
    URL scheme with the system; Unrest owns join links. The native host's renderer
    choices include 3D game (Toxoid) and Classic game; the legacy executable uses its own
    argument adapter.

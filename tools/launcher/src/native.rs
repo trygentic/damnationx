@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const GOLD: egui::Color32 = egui::Color32::from_rgb(207, 173, 104);
 const IVORY: egui::Color32 = egui::Color32::from_rgb(227, 218, 196);
@@ -28,6 +28,11 @@ const UNREST_JOIN_CONTRACT: &str = "unrest-contract join-v1";
 /// Also printed by --help: this launcher takes `--unrest-launch=FILE` (src/unrest_launch.rs).
 /// Older launchers exit on that unknown option, so Unrest passes it only when it finds this.
 const UNREST_LAUNCH_CONTRACT: &str = "unrest-contract launch-token-v1";
+/// Also printed by --help: this launcher takes `--play` (`direct_play`), so Unrest's Play
+/// goes straight into the game. Older launchers exit on that unknown option.
+const UNREST_PLAY_CONTRACT: &str = "unrest-contract direct-play-v1";
+/// How long `--play` waits for the asset check before it opens the window instead.
+const DIRECT_PLAY_SETUP_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Runtime {
@@ -125,7 +130,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            version: 2,
+            version: 3,
             game: PathBuf::new(),
             runtime: Runtime::Toxoid,
             data_dir: None,
@@ -139,7 +144,8 @@ impl Default for Settings {
             use_environment: true,
             resolution: [1280, 720],
             auto_resolution: false,
-            render_mode: "3d".into(),
+            // HD 2D: the 3D renderer builds its ground from the original tiles, so the HD tiles show only here.
+            render_mode: "hd".into(),
             rt: false,
             rt_quality: "low".into(),
             sound_pack: SoundPack::Original,
@@ -177,11 +183,15 @@ impl Settings {
     }
 
     fn sanitized(mut self) -> Self {
-        self.version = 2;
+        // v3 made HD 2D the default. A "3d" saved before then is almost always the old default, so it moves once.
+        if self.version < 3 && self.render_mode == "3d" {
+            self.render_mode = "hd".into();
+        }
+        self.version = 3;
         self.resolution[0] = self.resolution[0].clamp(640, 7680);
         self.resolution[1] = self.resolution[1].clamp(480, 4320);
         if !["3d", "classic", "hd"].contains(&self.render_mode.as_str()) {
-            self.render_mode = "3d".into();
+            self.render_mode = "hd".into();
         }
         if !["low", "medium", "high", "ultra"].contains(&self.rt_quality.as_str()) {
             self.rt_quality = "low".into();
@@ -201,6 +211,8 @@ struct Cli {
     join: Option<String>,
     /// `--unrest-launch=FILE`: the token the Unrest launcher started this launcher with.
     unrest_launch: Option<PathBuf>,
+    /// `--play`: start the game without the window when setup is complete (`direct_play`).
+    play: bool,
 }
 
 /// What a Play adds after the game's own arguments: the lobby game to join (the
@@ -250,6 +262,7 @@ fn cli(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                 Some(id) if lobby_game_id(id) => result.join = Some(id.to_owned()),
                 _ => return Err("--join needs a 64-character lobby game id".into()),
             },
+            Some("--play") => result.play = true,
             Some("--import-d2r-sounds") => {
                 result.import_d2r_sounds = Some(
                     args.next()
@@ -304,7 +317,7 @@ fn nearby_game() -> Option<PathBuf> {
         parent.clone(),
         parent.join("bin"),
         parent.join("../Resources"),
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release"),
+        PathBuf::from(crate::assets::SOURCE_ROOT).join("target/release"),
     ] {
         for name in if cfg!(windows) {
             ["damnationx_host.exe", "devilutionx.exe"]
@@ -716,6 +729,8 @@ struct DesktopLauncher {
     notice: Option<(bool, String)>,
     refresh_pending: bool,
     discover: mpsc::Receiver<AssetCandidates>,
+    /// The asset discovery has answered (or its thread is gone).
+    discovered: bool,
     page: usize,
     cancelling: bool,
     close_after_job: bool,
@@ -769,6 +784,7 @@ impl DesktopLauncher {
             notice: notice.map(|n| (true, n)),
             refresh_pending: false,
             discover,
+            discovered: false,
             page: 0,
             cancelling: false,
             close_after_job: false,
@@ -947,12 +963,16 @@ impl DesktopLauncher {
                 }
             }
         }
-        if let Some(found) = self
-            .discover
-            .try_recv()
-            .ok()
-            .filter(|_| !self.close_after_job)
-        {
+        let found = match self.discover.try_recv() {
+            Ok(found) => Some(found),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.discovered = true;
+                None
+            }
+        };
+        if let Some(found) = found.filter(|_| !self.close_after_job) {
+            self.discovered = true;
             if self.settings.data_dir.is_none() {
                 self.settings.data_dir = found.data_dirs.into_iter().next();
             }
@@ -1383,6 +1403,43 @@ impl DesktopLauncher {
                 ))
             }
         }
+    }
+
+    /// Nothing left to wait for before a Play: discovery answered, no asset job runs or
+    /// waits, and the last check covers the current paths.
+    fn settled(&self) -> bool {
+        self.discovered
+            && self.job.is_none()
+            && self.queued_jobs.is_empty()
+            && !self.refresh_pending
+            && self.ready.is_some()
+            && self.settings.paths() == self.requested_paths
+    }
+
+    /// `--play`: once setup is complete, starts the game as Play does and waits for it
+    /// with no window, running the Awaken companion beside it as usual. False, with the
+    /// reason in `notice`, when the window is needed: setup needs attention or takes longer
+    /// than `DIRECT_PLAY_SETUP_WAIT`, the game could not start, or it exited with an error.
+    fn direct_play(&mut self) -> bool {
+        let deadline = Instant::now() + DIRECT_PLAY_SETUP_WAIT;
+        while !self.settled() {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            self.poll();
+        }
+        let plan = self.ready.as_ref().map(|ready| launch_plan(&self.settings, &self.legacy, ready));
+        if !matches!(plan, Some(Ok(_))) {
+            return false;
+        }
+        self.play(false);
+        while self.game_process.is_some() {
+            std::thread::sleep(Duration::from_millis(250));
+            self.poll();
+        }
+        // poll leaves "Game closed." or why the game stopped; play leaves why it did not start.
+        !matches!(self.notice, Some((true, _)))
     }
 
     fn library(&mut self, ui: &mut egui::Ui) {
@@ -1847,25 +1904,7 @@ impl DesktopLauncher {
             if self.settings.runtime == Runtime::Toxoid {
                 ui.horizontal(|ui| {
                     ui.label("Renderer");
-                    egui::ComboBox::from_id_salt("render_mode")
-                        .selected_text(match self.settings.render_mode.as_str() {
-                            "classic" => "Classic",
-                            "hd" => "HD 2D",
-                            _ => "3D Resurrect Update",
-                        })
-                        .show_ui(ui, |ui| {
-                            for (value, label) in [
-                                ("3d", "3D Resurrect Update"),
-                                ("classic", "Classic"),
-                                ("hd", "HD 2D"),
-                            ] {
-                                ui.selectable_value(
-                                    &mut self.settings.render_mode,
-                                    value.into(),
-                                    label,
-                                );
-                            }
-                        });
+                    renderer_combo(ui, "render_mode", &mut self.settings.render_mode);
                     ui.checkbox(&mut self.settings.rt, "Ray tracing")
                         .on_hover_text("Optional on supported GPUs. Disabled by default.");
                     ui.add_enabled_ui(self.settings.rt, |ui| {
@@ -1925,6 +1964,26 @@ impl DesktopLauncher {
             }
         });
     }
+}
+
+const RENDERERS: [(&str, &str, &str); 3] = [
+    ("hd", "HD 2D", "The HD art pack's tiles, sprites and interface. Without a pack, the original art."),
+    ("classic", "Classic", "The original graphics."),
+    ("3d", "3D (preview)", "3D buildings and heroes; the ground uses the original tiles. HD tiles show in HD 2D."),
+];
+
+/// The renderer choice, shown in Launch options and beside Play (one setting).
+fn renderer_combo(ui: &mut egui::Ui, id: &str, render_mode: &mut String) {
+    let current = RENDERERS.iter().find(|r| r.0 == render_mode.as_str()).unwrap_or(&RENDERERS[0]);
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(current.1)
+        .show_ui(ui, |ui| {
+            for (value, label, help) in RENDERERS {
+                ui.selectable_value(render_mode, value.into(), label).on_hover_text(help);
+            }
+        })
+        .response
+        .on_hover_text(current.2);
 }
 
 fn path_label(ui: &mut egui::Ui, path: Option<&Path>) {
@@ -2088,9 +2147,16 @@ impl eframe::App for DesktopLauncher {
                             .on_hover_text("Load the last single-player save")
                             .on_disabled_hover_text(if self.join.is_some() {"Press Play to join the lobby game"} else {"Load the last single-player save"});
                         if resume.clicked() { self.play(true); }
+                        ui.vertical(|ui| {
+                            ui.label(egui::RichText::new("Graphics").small().color(MUTED));
+                            renderer_combo(ui, "playbar_render_mode", &mut self.settings.render_mode);
+                        });
                     }
+                    // 3D draws the pack's buildings and heroes but the original ground, which reads as a broken pack.
+                    let hd_ground_elsewhere = self.settings.runtime == Runtime::Toxoid && self.settings.render_mode == "3d"
+                        && self.settings.use_hd && self.ready.as_ref().is_some_and(|r| r.hd.ready);
                     ui.vertical(|ui| {
-                        ui.label(if can_play {"Ready to enter Tristram"} else if self.game_process.is_some() {"Game is running"} else if self.job.is_some() {"Finish or cancel setup before playing"} else {"Setup needs attention"});
+                        ui.label(if can_play && hd_ground_elsewhere {"3D preview: HD ground tiles show in HD 2D"} else if can_play {"Ready to enter Tristram"} else if self.game_process.is_some() {"Game is running"} else if self.job.is_some() {"Finish or cancel setup before playing"} else {"Setup needs attention"});
                         if let Some(Err(error))=plan {ui.label(egui::RichText::new(error).small().color(MUTED));}
                     });
                 });
@@ -2197,7 +2263,7 @@ pub fn run() -> eframe::Result {
         }
     };
     if args.help {
-        println!("DamnationX Launcher\n\nlauncher [path/to/game] [--game PATH] [--settings FILE] [--page library|options|sounds] [--join GAME_ID] [--unrest-launch=FILE]\nlauncher --game PATH --import-d2r-sounds OWNED_D2R_FOLDER [--settings FILE]\n\nImports owned HD packs, D2R art and D2R sound packs before starting the game.\nThe sound import command opens no window and selects Remastered only after validation.\nWindows, macOS and Linux desktop; the browser frontend uses its File Manager.\n--join opens the launcher ready to join that public lobby game when you press Play.\n--unrest-launch is the start token from the Unrest launcher{}.\n\n{UNREST_CONTRACT}\n{UNREST_JOIN_CONTRACT}\n{UNREST_LAUNCH_CONTRACT}", if crate::unrest_launch::required() { ", which this build requires" } else { "" });
+        println!("DamnationX Launcher\n\nlauncher [path/to/game] [--game PATH] [--settings FILE] [--page library|options|sounds] [--join GAME_ID] [--play] [--unrest-launch=FILE]\nlauncher --game PATH --import-d2r-sounds OWNED_D2R_FOLDER [--settings FILE]\n\nImports owned HD packs, D2R art and D2R sound packs before starting the game.\nThe sound import command opens no window and selects Remastered only after validation.\nWindows, macOS and Linux desktop; the browser frontend uses its File Manager.\n--join opens the launcher ready to join that public lobby game when you press Play.\n--play starts the game at once when setup is complete, with no launcher window; the window opens when setup needs attention or the game does not start or exits with an error.\n--unrest-launch is the start token from the Unrest launcher{}.\n\n{UNREST_CONTRACT}\n{UNREST_JOIN_CONTRACT}\n{UNREST_LAUNCH_CONTRACT}\n{UNREST_PLAY_CONTRACT}", if crate::unrest_launch::required() { ", which this build requires" } else { "" });
         return Ok(());
     }
     // Unrest's token is taken whenever it is given, so a valid one never lingers.
@@ -2277,6 +2343,16 @@ pub fn run() -> eframe::Result {
             }
         }
     }
+    let mut launcher = DesktopLauncher::new(settings, paths, settings_path, notice, args.trainer);
+    launcher.page = args.page;
+    if let Some(id) = args.join {
+        launcher.notice = Some((false, "Press Play to join the lobby game.".into()));
+        launcher.join = Some(id);
+    }
+    // The window opens only when direct play needs it, showing why.
+    if args.play && launcher.direct_play() {
+        return Ok(());
+    }
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([980.0, 870.0])
@@ -2288,13 +2364,6 @@ pub fn run() -> eframe::Result {
         options,
         Box::new(move |cc| {
             style(&cc.egui_ctx);
-            let mut launcher =
-                DesktopLauncher::new(settings, paths, settings_path, notice, args.trainer);
-            launcher.page = args.page;
-            if let Some(id) = args.join {
-                launcher.notice = Some((false, "Press Play to join the lobby game.".into()));
-                launcher.join = Some(id);
-            }
             Ok(Box::new(launcher))
         }),
     )
@@ -2412,7 +2481,7 @@ mod tests {
         .unwrap();
         let args: Vec<_> = plan.args.iter().map(|s| s.to_str().unwrap()).collect();
         let split = args.iter().position(|s| *s == "--").unwrap();
-        assert_eq!(&args[..4], ["--render-mode", "3d", "--hd", "on"]);
+        assert_eq!(&args[..4], ["--render-mode", "hd", "--hd", "on"]);
         assert!(args[..split]
             .windows(2)
             .any(|v| v == ["--window", "2560x1440"]));
@@ -2715,6 +2784,21 @@ mod tests {
     }
 
     #[test]
+    fn the_old_3d_default_moves_to_hd_2d_once() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let load = |text: &str| {
+            std::fs::write(&path, text).unwrap();
+            load_settings(&path, None).0.render_mode
+        };
+        assert_eq!(load(r#"{"version":2,"render_mode":"3d"}"#), "hd");
+        assert_eq!(load(r#"{"version":2,"render_mode":"classic"}"#), "classic");
+        // Chosen after the change: kept.
+        assert_eq!(load(r#"{"version":3,"render_mode":"3d"}"#), "3d");
+        assert_eq!(Settings::default().render_mode, "hd");
+    }
+
+    #[test]
     fn join_takes_only_a_lobby_game_id() {
         let id = "0123456789abcdef".repeat(4);
         assert_eq!(
@@ -2766,6 +2850,67 @@ mod tests {
         assert_eq!(args.unrest_launch, Some(PathBuf::from("/tmp/t.json")));
         // Only the `=` form: a separate value would be taken for the game.
         assert!(cli(["--unrest-launch", "/tmp/t.json"].map(OsString::from)).is_err());
+        // Unrest's direct play: `--play` before the token, after `--join ID` when joining.
+        let id = "0123456789abcdef".repeat(4);
+        let args = cli(["--join", id.as_str(), "--play", "--unrest-launch=/tmp/t.json"].map(OsString::from))
+            .unwrap();
+        assert!(args.play && args.join.is_some() && args.unrest_launch.is_some());
+        assert!(!cli(["--join", id.as_str()].map(OsString::from)).unwrap().play);
+    }
+
+    /// `--play` starts the game with no window once setup is settled, and asks for the
+    /// window when setup needs attention or the game exits with an error.
+    #[cfg(unix)]
+    #[test]
+    fn direct_play_starts_the_game_and_opens_the_window_only_when_needed() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let paths = CachePaths {
+            config_dir: root.join("config"),
+            hd_dir: root.join("hd"),
+            d2r_cache: root.join("d2r-models"),
+            sound_mods: root.join("mods"),
+        };
+        let game = |code: i32| {
+            let path = root.join(format!("game-{code}"));
+            std::fs::write(&path, format!("#!/bin/sh\nexit {code}\n")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            path
+        };
+        let settings = |game: PathBuf| Settings { game, data_dir: Some(root.into()), ..Default::default() };
+        // A launcher whose own asset check has finished, then given `status` in its place.
+        let settled = |settings: &Settings, status: AssetReadiness| {
+            let mut launcher =
+                DesktopLauncher::new(settings.clone(), paths.clone(), root.join("settings.json"), None, None);
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while !(launcher.discovered
+                && launcher.job.is_none()
+                && launcher.queued_jobs.is_empty()
+                && !launcher.refresh_pending)
+            {
+                assert!(Instant::now() < deadline, "the asset check did not finish");
+                std::thread::sleep(Duration::from_millis(20));
+                launcher.poll();
+            }
+            launcher.ready = Some(status);
+            launcher
+        };
+
+        let clean = settings(game(0));
+        let mut launcher = settled(&clean, ready(&clean, root));
+        assert!(launcher.direct_play());
+        assert_eq!(launcher.notice, Some((false, "Game closed.".into())));
+
+        let failing = settings(game(3));
+        let mut launcher = settled(&failing, ready(&failing, root));
+        assert!(!launcher.direct_play());
+        assert!(matches!(&launcher.notice, Some((true, text)) if text.starts_with("The game exited with")));
+
+        // Setup that needs attention starts no game.
+        let mut launcher = settled(&clean, AssetReadiness::default());
+        assert!(!launcher.direct_play());
+        assert!(launcher.game_process.is_none());
     }
 
     #[test]

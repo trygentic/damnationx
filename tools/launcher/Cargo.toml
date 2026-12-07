@@ -25,6 +25,11 @@ directories = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 zip = { version = "2.4", default-features = false, features = ["deflate"] }
+# Crash and error reports from release builds (src/crash_reports.rs): no default features, so no native-tls/OpenSSL,
+# release-health sessions or logs; ureq with rustls (ring) sends them.
+sentry = { version = "0.49.6", default-features = false, features = ["backtrace", "contexts", "debug-images", "panic", "ureq", "rustls"] }
+# Not a direct use: ureq 3.6 moved its rustls feature from ring to aws-lc-rs, whose licence adds OpenSSL terms.
+ureq = { version = "~3.5", default-features = false }
 
 [target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
 nix = { version = "0.29", features = ["signal", "process"] }
@@ -34,6 +39,9 @@ windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_System_
 
 [dev-dependencies]
 tempfile = "3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+sentry = { version = "0.49.6", default-features = false, features = ["test"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures = "0.4"

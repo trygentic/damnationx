@@ -6,6 +6,14 @@ use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+/// The repository root, for running from a checkout. Release builds set DAMNATIONX_REMAP_PATH_PREFIX
+/// (tools/release-tools/build-paths.sh) and this is then that prefix, so no build machine path ships;
+/// on a player's machine it names nothing, as the real one would.
+pub(crate) const SOURCE_ROOT: &str = match option_env!("DAMNATIONX_REMAP_PATH_PREFIX") {
+    Some(prefix) => prefix,
+    None => concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+};
+
 #[derive(Clone, Debug)]
 pub struct CachePaths {
     pub config_dir: PathBuf,
@@ -949,7 +957,7 @@ pub fn detect() -> AssetCandidates {
         }
     }
     roots.extend(steam_d2r_candidates(&steam_root_candidates()));
-    roots.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../d2r-import"));
+    roots.push(Path::new(SOURCE_ROOT).join("tools/d2r-import"));
     scan_roots(&mut found, roots);
     for list in [
         &mut found.data_dirs,

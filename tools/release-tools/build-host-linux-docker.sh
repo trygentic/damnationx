@@ -24,13 +24,15 @@ for platform in "${platforms[@]}"; do
   work=$output/linux-build/$platform
   mkdir -p "$work/cargo-registry"
   # The checkout and git directory are mounted at their own paths so a worktree's
-  # .git file still resolves; the shared git directory is read-only.
+  # .git file still resolves; the shared git directory is read-only. DAMNATIONX_SENTRY_DSN goes in only when it is
+  # set here, empty included; otherwise build-host-linux.sh uses its default.
   docker run --rm --platform "$docker_platform" \
     -v "$top:$top" -v "$common:$common:ro" -v "$inputs:$inputs:ro" -v "$output:$output" \
     -v "$work/cargo-registry:/opt/cargo/registry" \
     -e DAMNATIONX_RELEASE_INPUTS="$inputs" -e CARGO_BUILD_JOBS="$jobs" \
     -e DAMNATIONX_LINUX_BUILD_DIR="$work/build" -e CARGO_TARGET_DIR="$work/target" \
-    -e DAMNATIONX_D2R_HELPER_CACHE="$work/d2r-helper" \
+    -e DAMNATIONX_D2R_HELPER_CACHE="$work/d2r-helper" -e DAMNATIONX_STRIP_SYMBOLS="${DAMNATIONX_STRIP_SYMBOLS:-1}" \
+    -e DAMNATIONX_SENTRY_DSN \
     -w "$repo" "$image" bash tools/release-tools/build-host-linux.sh "$version" "$output" \
     2>&1 | tee "$output/build-$platform.log"
 done

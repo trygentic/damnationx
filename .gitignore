@@ -496,3 +496,6 @@ uwp-project/Assets/ui_art
 
 # Local Cargo outputs
 /target/
+
+# Default output folder of the release scripts
+/release-artifacts/

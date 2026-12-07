@@ -414,6 +414,8 @@ enum HostPackFlag : uint32_t {
 };
 /** Valid after HostInit. */
 uint32_t HostInstalledPacks();
+/** An HD pack is loaded and Graphics > HD Graphics is on (it toggles in game): false when the player chose the classic art. */
+bool HostHdGraphicsOn();
 /** The HD pack folder with a trailing separator, "" when there is none. Valid after HostInit. */
 const char *HostHdDirectory();
 

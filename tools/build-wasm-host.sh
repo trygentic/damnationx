@@ -17,6 +17,10 @@ wasm=$(abs_path "$wasm"); dependencies=$(abs_path "$dependencies")
 mkdir -p "$build" "$out"
 build=$(CDPATH= cd -- "$build" && pwd); out=$(CDPATH= cd -- "$out" && pwd)
 cd "$root"
+# The website serves these files: no build machine path may be in them (release-tools/build-paths.sh).
+repo=$root
+# shellcheck source=release-tools/build-paths.sh
+source "$root/tools/release-tools/build-paths.sh"
 if (( !skip_build )); then
   configure=(emcmake cmake -S "$root" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DDAMNATIONX_HOST_LIB=ON -DDEVILUTIONX_WEBGPU=OFF -DBUILD_TESTING=OFF -DDISABLE_LTO=ON -DDEVILUTIONX_LOBBY=OFF -DDEVILUTIONX_D2_SOUND_IMPORT=OFF)
   if [[ -n "$dependencies" ]]; then
@@ -70,4 +74,5 @@ const [out,revision,skip]=process.argv.slice(2);const files={};
 function walk(dir){for(const e of fs.readdirSync(dir,{withFileTypes:true})){const p=path.join(dir,e.name);if(e.isDirectory())walk(p);else if(e.isFile() && p!==path.join(out,'build.json')){const b=fs.readFileSync(p);files[path.relative(out,p).split(path.sep).join('/')]={bytes:b.length,sha256:crypto.createHash('sha256').update(b).digest('hex')};}}}
 walk(out);const manifest={renderer:'bevy-webgpu',emscripten:'unknown',simulation:'real-core',revision,raytracing:false,d2rImport:skip==='1'?'local-converted-folder':'local-install-and-converted-folder',files};fs.writeFileSync(path.join(out,'build.json'),JSON.stringify(manifest,null,2)+'\n');
 NODE
+check_build_paths "$out"
 printf 'Browser runtime ready: %s\n' "$out"

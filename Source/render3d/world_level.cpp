@@ -839,12 +839,86 @@ constexpr float kStairRiseUp = 0.1F;
 constexpr float kStairRiseDown = -0.12F;
 constexpr std::pair<int, int> kStairDirs[4] = { { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
 
+// Cathedral up stairs (stairs value 2): DevilutionX's fixed stairs miniset, the stairs cell holding piece 128. The
+// classic art paints a straight flight two cells wide on the solid cells behind it (pieces 136-139) and a rounded
+// landing on the floor in front (pieces 127-142). Here the landing and its rounded steps are a half disc centred on the
+// flight's foot, and the flight climbs the solid cells to the wall top; the painted floor under them is plain floor.
+constexpr uint16_t kCathedralStairsPiece = 128;
+constexpr uint16_t kCathedralPlainFloor = 3;
+constexpr int kFanRings = 3;                                       // rounded steps below the landing
+constexpr float kFanRise = fpv::kWallHeight / 12.0F;               // 3 rounded steps, the landing, 8 flight steps
+constexpr float kFanLanding = 1.0F;                                // landing radius: half the flight's width
+constexpr float kFanTread = 0.55F;                                 // radial depth of a rounded step
+constexpr float kFanOuter = kFanLanding + kFanRings * kFanTread;
+constexpr float kFanTop = kFanRise * (kFanRings + 1);              // the landing
+constexpr int kFanSegments = 32;                                   // per half turn
+
+/** The flight's foot, the landing's centre: on the wall line, between the stairs cell and the one to its right. */
+std::pair<float, float> FanCentre(int x, int y)
+{
+	return { static_cast<float>(x) + 1.0F, static_cast<float>(y) };
+}
+
+/** Height over the landing of the Cathedral stairs on cell (x, y) at (px, pz): a ramp through its treads; negative outside. */
+float FanHeightAt(int x, int y, float px, float pz)
+{
+	const auto [mx, mz] = FanCentre(x, y);
+	const float r = std::hypot(px - mx, pz - mz);
+	if (pz < mz || r >= kFanOuter)
+		return -1.0F;
+	return kFanTop * std::clamp((kFanOuter - r) / (kFanOuter - kFanLanding * 0.5F), 0.0F, 1.0F);
+}
+
+/** The landing and its rounded steps: a half disc in front of the wall, cut away where it meets walls. */
+template <typename SolidFn>
+void AddStairFan(MeshBuilder &mesh, int x, int y, const SolidFn &solid, int slot)
+{
+	const auto [mx, mz] = FanCentre(x, y);
+	const auto point = [&](float r, float a, float h) { return Vec3 { mx + r * std::cos(a), h, mz + r * std::sin(a) }; };
+	// Floor texels repeat per cell, as on the floor around.
+	const auto s = [](const Vec3 &p) { return kInset + (32.0F - 2.0F * kInset) * (p.x - std::floor(p.x)); };
+	const auto t = [](const Vec3 &p) { return kInset + (32.0F - 2.0F * kInset) * (p.z - std::floor(p.z)); };
+	const auto tread = [&](const Vec3 &a, const Vec3 &b, const Vec3 &c, float albedo) {
+		mesh.Triangle(a, b, c, s(a), t(a), s(b), t(b), s(c), t(c), { 0, 1, 0 }, SlotKind::Square, slot, PackVertexFlags(kVertexStairs, albedo));
+	};
+	const float pi = 3.14159265F;
+	for (int i = 0; i < kFanSegments; ++i) {
+		const float a0 = pi * static_cast<float>(i) / kFanSegments;
+		const float a1 = pi * static_cast<float>(i + 1) / kFanSegments;
+		for (int ring = -1; ring < kFanRings; ++ring) {
+			const float rIn = ring < 0 ? 0.0F : kFanLanding + static_cast<float>(ring) * kFanTread;
+			const float rOut = kFanLanding + static_cast<float>(ring + 1) * kFanTread;
+			const float h = kFanRise * static_cast<float>(kFanRings - ring);
+			const Vec3 middle = point((rIn + rOut) * 0.5F, (a0 + a1) * 0.5F, h);
+			if (solid(static_cast<int>(std::floor(middle.x)), static_cast<int>(std::floor(middle.z))))
+				continue;
+			const float albedo = (ring & 1) != 0 ? 0.9F : 1.05F;
+			if (ring < 0) {
+				tread(point(0.0F, a0, h), point(rOut, a0, h), point(rOut, a1, h), albedo);
+			} else {
+				tread(point(rIn, a0, h), point(rOut, a0, h), point(rOut, a1, h), albedo);
+				tread(point(rIn, a0, h), point(rOut, a1, h), point(rIn, a1, h), albedo);
+			}
+			// Riser on the outer edge, one step high.
+			const float am = (a0 + a1) * 0.5F;
+			const Vec3 normal { std::cos(am), 0, std::sin(am) };
+			const uint32_t flags = PackVertexFlags(kVertexStairs, 0.6F);
+			const Vec3 p0 = point(rOut, a0, h), p1 = point(rOut, a1, h), p2 = point(rOut, a1, h - kFanRise), p3 = point(rOut, a0, h - kFanRise);
+			mesh.Triangle(p0, p1, p2, kInset, kInset, 32.0F - kInset, kInset, 32.0F - kInset, 32.0F - kInset, normal, SlotKind::Wall, -1, flags);
+			mesh.Triangle(p0, p2, p3, kInset, kInset, 32.0F - kInset, 32.0F - kInset, kInset, 32.0F - kInset, normal, SlotKind::Wall, -1, flags);
+		}
+	}
+}
+
 /**
  * Stairs on a trigger cell: steps rising (up) or a pit with steps going down (down), climbing toward the solid
  * neighbour the stairs art leans against. Treads alternate in brightness and the risers are darker, so the steps read.
+ * With `rounded` (Cathedral up stairs) the cell holds the rounded landing instead, and the flight the classic art paints
+ * on the solid cells behind continues through them to the wall top, walled in on both sides (BuildDungeon leaves out
+ * the painted face). Steps carry kVertexStairs.
  */
 template <typename SolidFn>
-void AddStairs(LevelGeometry &geometry, MeshBuilder &mesh, int x, int y, bool up, const SolidFn &solid, int slot)
+void AddStairs(LevelGeometry &geometry, MeshBuilder &mesh, int x, int y, bool up, bool rounded, const SolidFn &solid, int slot)
 {
 	int dirIndex = 3;
 	for (const int candidate : { 3, 1, 0, 2 }) {
@@ -853,63 +927,115 @@ void AddStairs(LevelGeometry &geometry, MeshBuilder &mesh, int x, int y, bool up
 			break;
 		}
 	}
+	rounded = rounded && up && dirIndex == 3;
 	const int dx = kStairDirs[dirIndex].first;
 	const int dy = kStairDirs[dirIndex].second;
-	geometry.stairs[static_cast<size_t>(y) * kGridSize + x] = up ? 1 : -1;
+	geometry.stairs[static_cast<size_t>(y) * kGridSize + x] = rounded ? 2 : (up ? 1 : -1);
 	geometry.stairsDir[static_cast<size_t>(y) * kGridSize + x] = static_cast<uint8_t>(dirIndex);
-	const float fx = static_cast<float>(x);
-	const float fz = static_cast<float>(y);
-	const float rise = up ? kStairRiseUp : kStairRiseDown;
-	// The band [a, b] of the cell measured toward the solid neighbour.
-	const auto band = [&](float a, float b, float &x0, float &z0, float &x1, float &z1) {
-		x0 = fx, x1 = fx + 1.0F, z0 = fz, z1 = fz + 1.0F;
-		if (dx > 0) { x0 = fx + a; x1 = fx + b; }
-		if (dx < 0) { x0 = fx + 1.0F - b; x1 = fx + 1.0F - a; }
-		if (dy > 0) { z0 = fz + a; z1 = fz + b; }
-		if (dy < 0) { z0 = fz + 1.0F - b; z1 = fz + 1.0F - a; }
-	};
-	for (int i = 0; i < kStairSteps; ++i) {
-		const float a = static_cast<float>(i) / kStairSteps;
-		const float b = static_cast<float>(i + 1) / kStairSteps;
-		const float h = rise * static_cast<float>(i + 1);
-		float x0, z0, x1, z1;
-		band(a, b, x0, z0, x1, z1);
-		const float albedo = (up ? 1.05F : 0.95F - 0.1F * static_cast<float>(i)) * ((i & 1) != 0 ? 0.85F : 1.0F);
-		AddHorizontal(mesh, x0, z0, x1, z1, h, true, slot, albedo);
-		// Riser at the front edge of this tread (from the previous tread height).
-		const float h0 = rise * static_cast<float>(i);
-		const float lo = std::min(h0, h);
-		const float hi = std::max(h0, h);
-		const float riserAlbedo = up ? 0.6F : 0.45F;
-		if (dx != 0) {
-			const float c = dx > 0 ? fx + a : fx + 1.0F - a;
-			const Vec3 n { static_cast<float>(up ? -dx : dx), 0, 0 };
-			AddWallFace(mesh, 0, c, fz, fz + 1.0F, lo, hi, 1.0F, n, -1, Atlas.wallSlotHeight, riserAlbedo);
-		} else {
-			const float c = dy > 0 ? fz + a : fz + 1.0F - a;
-			const Vec3 n { 0, 0, static_cast<float>(up ? -dy : dy) };
-			AddWallFace(mesh, 1, c, fx, fx + 1.0F, lo, hi, 1.0F, n, -1, Atlas.wallSlotHeight, riserAlbedo);
-		}
-		if (up) {
-			// Step sides down to the floor (seen from the open neighbours).
-			const float sideLo = 0.0F;
+	const float rise = rounded ? kFanRise : (up ? kStairRiseUp : kStairRiseDown);
+	const float wallHeight = fpv::kWallHeight;
+	const int slotHeight = Atlas.wallSlotHeight;
+	// Four steps on cell (cx, cy), the first one numbered `first` in the flight.
+	const auto steps = [&](int cx, int cy, int first) {
+		const float fx = static_cast<float>(cx);
+		const float fz = static_cast<float>(cy);
+		// The band [a, b] of the cell measured toward the solid neighbour.
+		const auto band = [&](float a, float b, float &x0, float &z0, float &x1, float &z1) {
+			x0 = fx, x1 = fx + 1.0F, z0 = fz, z1 = fz + 1.0F;
+			if (dx > 0) { x0 = fx + a; x1 = fx + b; }
+			if (dx < 0) { x0 = fx + 1.0F - b; x1 = fx + 1.0F - a; }
+			if (dy > 0) { z0 = fz + a; z1 = fz + b; }
+			if (dy < 0) { z0 = fz + 1.0F - b; z1 = fz + 1.0F - a; }
+		};
+		for (int i = 0; i < kStairSteps; ++i) {
+			const int n = first + i;
+			const float a = static_cast<float>(i) / kStairSteps;
+			const float b = static_cast<float>(i + 1) / kStairSteps;
+			const float h = rise * static_cast<float>(n + 1);
+			float x0, z0, x1, z1;
+			band(a, b, x0, z0, x1, z1);
+			const float albedo = (up ? 1.05F : 0.95F - 0.1F * static_cast<float>(i)) * ((n & 1) != 0 ? 0.85F : 1.0F);
+			AddHorizontal(mesh, x0, z0, x1, z1, h, true, slot, albedo, kVertexStairs);
+			// Riser at the front edge of this tread (from the previous tread height).
+			const float h0 = rise * static_cast<float>(n);
+			const float lo = std::min(h0, h);
+			const float hi = std::max(h0, h);
+			const float riserAlbedo = up ? 0.6F : 0.45F;
 			if (dx != 0) {
-				AddWallFace(mesh, 1, fz, x0, x1, sideLo, h, 1.0F, { 0, 0, -1 }, -1, Atlas.wallSlotHeight, 0.55F);
-				AddWallFace(mesh, 1, fz + 1.0F, x0, x1, sideLo, h, 1.0F, { 0, 0, 1 }, -1, Atlas.wallSlotHeight, 0.55F);
+				const float c = dx > 0 ? fx + a : fx + 1.0F - a;
+				const Vec3 normal { static_cast<float>(up ? -dx : dx), 0, 0 };
+				AddWallFace(mesh, 0, c, fz, fz + 1.0F, lo, hi, 1.0F, normal, -1, slotHeight, riserAlbedo, 0.0F, 32.0F, kVertexStairs);
 			} else {
-				AddWallFace(mesh, 0, fx, z0, z1, sideLo, h, 1.0F, { -1, 0, 0 }, -1, Atlas.wallSlotHeight, 0.55F);
-				AddWallFace(mesh, 0, fx + 1.0F, z0, z1, sideLo, h, 1.0F, { 1, 0, 0 }, -1, Atlas.wallSlotHeight, 0.55F);
+				const float c = dy > 0 ? fz + a : fz + 1.0F - a;
+				const Vec3 normal { 0, 0, static_cast<float>(up ? -dy : dy) };
+				AddWallFace(mesh, 1, c, fx, fx + 1.0F, lo, hi, 1.0F, normal, -1, slotHeight, riserAlbedo, 0.0F, 32.0F, kVertexStairs);
+			}
+			if (up && first == 0) {
+				// Step sides down to the floor (seen from the open neighbours).
+				if (dx != 0) {
+					AddWallFace(mesh, 1, fz, x0, x1, 0.0F, h, 1.0F, { 0, 0, -1 }, -1, slotHeight, 0.55F, 0.0F, 32.0F, kVertexStairs);
+					AddWallFace(mesh, 1, fz + 1.0F, x0, x1, 0.0F, h, 1.0F, { 0, 0, 1 }, -1, slotHeight, 0.55F, 0.0F, 32.0F, kVertexStairs);
+				} else {
+					AddWallFace(mesh, 0, fx, z0, z1, 0.0F, h, 1.0F, { -1, 0, 0 }, -1, slotHeight, 0.55F, 0.0F, 32.0F, kVertexStairs);
+					AddWallFace(mesh, 0, fx + 1.0F, z0, z1, 0.0F, h, 1.0F, { 1, 0, 0 }, -1, slotHeight, 0.55F, 0.0F, 32.0F, kVertexStairs);
+				}
 			}
 		}
-	}
+	};
 	if (!up) {
+		steps(x, y, 0);
 		// Pit walls from the floor down to the deepest tread.
+		const float fx = static_cast<float>(x);
+		const float fz = static_cast<float>(y);
 		const float depth = rise * kStairSteps;
-		AddWallFace(mesh, 0, fx, fz, fz + 1.0F, depth, 0.0F, 1.0F, { 1, 0, 0 }, -1, Atlas.wallSlotHeight, 0.35F);
-		AddWallFace(mesh, 0, fx + 1.0F, fz, fz + 1.0F, depth, 0.0F, 1.0F, { -1, 0, 0 }, -1, Atlas.wallSlotHeight, 0.35F);
-		AddWallFace(mesh, 1, fz, fx, fx + 1.0F, depth, 0.0F, 1.0F, { 0, 0, 1 }, -1, Atlas.wallSlotHeight, 0.35F);
-		AddWallFace(mesh, 1, fz + 1.0F, fx, fx + 1.0F, depth, 0.0F, 1.0F, { 0, 0, -1 }, -1, Atlas.wallSlotHeight, 0.35F);
+		AddWallFace(mesh, 0, fx, fz, fz + 1.0F, depth, 0.0F, 1.0F, { 1, 0, 0 }, -1, slotHeight, 0.35F, 0.0F, 32.0F, kVertexStairs);
+		AddWallFace(mesh, 0, fx + 1.0F, fz, fz + 1.0F, depth, 0.0F, 1.0F, { -1, 0, 0 }, -1, slotHeight, 0.35F, 0.0F, 32.0F, kVertexStairs);
+		AddWallFace(mesh, 1, fz, fx, fx + 1.0F, depth, 0.0F, 1.0F, { 0, 0, 1 }, -1, slotHeight, 0.35F, 0.0F, 32.0F, kVertexStairs);
+		AddWallFace(mesh, 1, fz + 1.0F, fx, fx + 1.0F, depth, 0.0F, 1.0F, { 0, 0, -1 }, -1, slotHeight, 0.35F, 0.0F, 32.0F, kVertexStairs);
+		return;
 	}
+	if (!rounded) {
+		steps(x, y, 0);
+		return;
+	}
+	AddStairFan(mesh, x, y, solid, slot);
+	// The flight: two cells wide (this column and the next), two cells deep, walled in on both sides.
+	const auto sideSlot = [&](int cx, int cy) {
+		const int wallSlot = solid(cx, cy) && cx >= 0 && cy >= 0 && cx < kGridSize && cy < kGridSize ? WallSlotEither(dPiece[cx][cy], 0) : -1;
+		if (wallSlot >= 0)
+			++Atlas.wallUse[wallSlot];
+		return wallSlot;
+	};
+	for (int row = 1; row <= 2; ++row) {
+		const int cy = y - row;
+		steps(x, cy, (kFanRings + 1) + (row - 1) * kStairSteps);
+		steps(x + 1, cy, (kFanRings + 1) + (row - 1) * kStairSteps);
+		const float fz = static_cast<float>(cy);
+		AddWallFace(mesh, 0, static_cast<float>(x), fz, fz + 1.0F, 0.0F, wallHeight, wallHeight, { 1, 0, 0 }, sideSlot(x - 1, cy), slotHeight, 0.8F);
+		AddWallFace(mesh, 0, static_cast<float>(x + 2), fz, fz + 1.0F, 0.0F, wallHeight, wallHeight, { -1, 0, 0 }, sideSlot(x + 2, cy), slotHeight, 0.8F);
+	}
+}
+
+/** The solid cell (nx, ny) holds the flight of Cathedral up stairs: it is behind the stairs cell or the cell to its right. */
+bool StairFlightCell(const LevelGeometry &geometry, int x, int y, int nx, int ny)
+{
+	if (ny != y - 1 || nx != x)
+		return false;
+	const auto rounded = [&](int cx) { return cx >= 0 && geometry.stairs[static_cast<size_t>(y) * kGridSize + cx] == 2; };
+	return rounded(x) || rounded(x - 1);
+}
+
+/** Cell (x, y) is part of the painted stairs (pieces 126-142) of Cathedral up stairs; its floor art is replaced. */
+bool CathedralStairArt(const std::vector<int8_t> &stairsAt, int x, int y)
+{
+	const uint16_t piece = dPiece[x][y];
+	if (leveltype != DTYPE_CATHEDRAL || piece < 126 || piece > 142)
+		return false;
+	for (int sy = std::max(y - 2, 0); sy <= y; ++sy)
+		for (int sx = std::max(x - 3, 0); sx <= std::min(x + 1, kGridSize - 1); ++sx)
+			if (stairsAt[static_cast<size_t>(sy) * kGridSize + sx] > 0 && dPiece[sx][sy] == kCathedralStairsPiece)
+				return true;
+	return false;
 }
 
 struct DoorInfo {
@@ -968,7 +1094,8 @@ void BuildDungeon(LevelGeometry &geometry, MeshBuilder &mesh)
 					AddHorizontal(mesh, static_cast<float>(x), static_cast<float>(y), static_cast<float>(x) + 1.0F, static_cast<float>(y) + 1.0F, 0.0F, true,
 					    FloorSlot(piece), 1.0F);
 				else if (!solid(x, y))
-					AddStairs(geometry, mesh, x, y, stairsAt[static_cast<size_t>(y) * kGridSize + x] > 0, solid, FloorSlot(piece));
+					AddStairs(geometry, mesh, x, y, stairsAt[static_cast<size_t>(y) * kGridSize + x] > 0, leveltype == DTYPE_CATHEDRAL && piece == kCathedralStairsPiece, solid,
+					    FloorSlot(CathedralStairArt(stairsAt, x, y) ? kCathedralPlainFloor : piece));
 				continue;
 			}
 			if (solid(x, y)) {
@@ -994,7 +1121,7 @@ void BuildDungeon(LevelGeometry &geometry, MeshBuilder &mesh)
 			}
 			const float fx = static_cast<float>(x);
 			const float fz = static_cast<float>(y);
-			const int floorSlot = FloorSlot(piece);
+			const int floorSlot = FloorSlot(CathedralStairArt(stairsAt, x, y) ? kCathedralPlainFloor : piece);
 			const uint8_t archFacing = tile_geometry::ArchFacing(leveltype, dSpecial[x][y]);
 			const DoorInfo &doorInfo = door(x, y);
 			const bool passage = archFacing != 0 || doorInfo.present;
@@ -1009,7 +1136,7 @@ void BuildDungeon(LevelGeometry &geometry, MeshBuilder &mesh)
 				if (!passage)
 					AddHorizontal(mesh, fx, fz, fx + 1.0F, fz + 1.0F, 0.0F, true, floorSlot, 1.0F);
 			} else
-				AddStairs(geometry, mesh, x, y, stairs > 0, solid, floorSlot);
+				AddStairs(geometry, mesh, x, y, stairs > 0, leveltype == DTYPE_CATHEDRAL && piece == kCathedralStairsPiece, solid, floorSlot);
 			if (passage && stairs == 0)
 				AddHorizontal(mesh, fx - (alongY ? 0.0F : PassagePadding), fz - (alongY ? PassagePadding : 0.0F),
 				    fx + 1.0F + (alongY ? 0.0F : PassagePadding), fz + 1.0F + (alongY ? PassagePadding : 0.0F), 0.0F, true, floorSlot, 1.0F);
@@ -1035,6 +1162,8 @@ void BuildDungeon(LevelGeometry &geometry, MeshBuilder &mesh)
 				if (!solid(nx, ny) || pillar(nx, ny) || PlacementHidesTile(nx, ny))
 					continue;
 				if (CathedralGrateAxis({ nx, ny }) == side.axis)
+					continue;
+				if (StairFlightCell(geometry, x, y, nx, ny))
 					continue;
 				int slot = -1;
 				if (nx >= 0 && ny >= 0 && nx < kGridSize && ny < kGridSize)
@@ -2888,9 +3017,19 @@ float FloorHeightOf(const LevelGeometry &geometry, float x, float z)
 	const int cz = static_cast<int>(std::floor(z));
 	if (cx < 0 || cz < 0 || cx >= kGridSize || cz >= kGridSize)
 		return 0.0F;
+	// A Cathedral landing reaches up to three cells out from its stairs cell.
+	float fan = -1.0F;
+	for (int ny = std::max(cz - 3, 0); ny <= cz; ++ny) {
+		for (int nx = std::max(cx - 3, 0); nx <= std::min(cx + 2, kGridSize - 1); ++nx) {
+			if (geometry.stairs[static_cast<size_t>(ny) * kGridSize + nx] == 2)
+				fan = std::max(fan, FanHeightAt(nx, ny, x, z));
+		}
+	}
+	if (fan >= 0.0F)
+		return fan;
 	const size_t cell = static_cast<size_t>(cz) * kGridSize + cx;
 	const int kind = geometry.stairs[cell];
-	if (kind == 0)
+	if (kind == 0 || kind == 2)
 		return 0.0F;
 	const auto [dx, dy] = kStairDirs[geometry.stairsDir[cell] & 3];
 	const float fx = x - static_cast<float>(cx);

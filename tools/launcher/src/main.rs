@@ -14,6 +14,8 @@ mod assets;
 #[cfg(not(target_arch = "wasm32"))]
 mod companion_pilot;
 #[cfg(not(target_arch = "wasm32"))]
+mod crash_reports;
+#[cfg(not(target_arch = "wasm32"))]
 mod d2r_cache;
 #[cfg(not(target_arch = "wasm32"))]
 mod d2r_resume;
@@ -495,6 +497,7 @@ fn play(ctx: &egui::Context, args: &[String], data_dir: &str, hd_dir: &str, _siz
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
+    let _crash_reports = crash_reports::init(|options| options);
     native::run()
 }
 
