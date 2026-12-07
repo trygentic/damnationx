@@ -80,6 +80,7 @@ struct Run {
 	bool arenaInitialized = false;
 	bool finished = false;
 	bool settled = false;
+	unsigned shardReward = 0;
 	bool transitionPending = false;
 	bool sectorMove = false;
 	bool sectorTravelRequested = false;
@@ -157,7 +158,7 @@ bool SupportsPersistentCoopGear()
 {
 #if defined(__EMSCRIPTEN__) || !defined(PACKET_ENCRYPTION) || defined(UNPACKED_SAVES)
 	return false;
-#elif defined(DAMNATION_S1_BRIDGE)
+#elif defined(DAMNATION_DEBUG_BRIDGE)
 	// Headless bridge builds can exercise mixed-capability peers without
 	// changing the behavior of released game builds.
 	return std::getenv("DAMNATION_QA_SESSION_ONLY_GEAR") == nullptr;
@@ -382,7 +383,13 @@ void SettleRun()
 	if (!CurrentRun.initialized || CurrentRun.settled)
 		return;
 	CurrentRun.settled = true;
-	if (!RecordSurvivorsRunProgress(CurrentRun.kills - std::min(CurrentRun.kills, CurrentPeer().startingKills), CurrentPeer().level, CurrentRun.campaign.actsCleared - std::min(CurrentRun.campaign.actsCleared, CurrentPeer().startingActs), CurrentRun.bosses - std::min(CurrentRun.bosses, CurrentPeer().startingBosses), Seconds() - std::min(Seconds(), CurrentPeer().startingSeconds), CurrentRun.campaign.victory && CurrentPeer().startingActs == 0, CurrentRun.difficulty))
+	const RunPeer &peer = CurrentPeer();
+	const unsigned kills = CurrentRun.kills - std::min(CurrentRun.kills, peer.startingKills);
+	const unsigned acts = CurrentRun.campaign.actsCleared - std::min(CurrentRun.campaign.actsCleared, peer.startingActs);
+	const unsigned bosses = CurrentRun.bosses - std::min(CurrentRun.bosses, peer.startingBosses);
+	const bool victory = CurrentRun.campaign.victory && peer.startingActs == 0;
+	CurrentRun.shardReward = SurvivorsRunShardReward(kills, acts, bosses, victory);
+	if (!RecordSurvivorsRunProgress(kills, peer.level, acts, bosses, Seconds() - std::min(Seconds(), peer.startingSeconds), victory, CurrentRun.difficulty))
 		EventPlrMsg("Survivors progress could not be saved. Check the Survivors Camp status.");
 }
 
@@ -484,7 +491,7 @@ void ApplyWaveMonsterStats(Monster &monster, bool boss, bool elite, unsigned par
 {
 	CurrentRun.dead[monster.getId()] = false;
 	const unsigned scale = 1 + CurrentRun.difficulty * 2;
-	monster.maxHitPoints = static_cast<int>(boss ? SurvivorsBossHitPoints(CurrentRun.campaign.act, CurrentRun.difficulty) : (12 + CurrentRun.wave * 5 + CurrentRun.campaign.act * 12) * scale * (elite ? 6 : 1)) << 6;
+	monster.maxHitPoints = static_cast<int>(boss ? SurvivorsBossHitPoints(CurrentRun.campaign.act, CurrentRun.difficulty) : (12 + CurrentRun.wave * 6 + CurrentRun.campaign.act * 16 + CurrentRun.wave * CurrentRun.wave / 2) * scale * (elite ? 6 : 1)) << 6;
 	monster.maxHitPoints = monster.maxHitPoints * static_cast<int>(100 + (boss ? 75 : 60) * (partySize - 1)) / 100;
 	monster.hitPoints = monster.maxHitPoints;
 	monster.minDamage = static_cast<uint8_t>(std::min(100U, (2 + CurrentRun.wave / 2 + CurrentRun.campaign.act) * (1 + CurrentRun.difficulty)));
@@ -1319,7 +1326,7 @@ void SetSurvivorsMode(bool enabled)
 
 void SetSurvivorsCampShop(bool enabled) { CampShop = enabled && CurrentRun.enabled; }
 bool IsSurvivorsCampShop() { return CurrentRun.enabled && CampShop; }
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 bool SurvivorsQaAdvanceBossGate()
 {
 	if (!CurrentRun.enabled || CampShop || !CurrentRun.initialized || CurrentRun.finished
@@ -1791,7 +1798,9 @@ void DrawSurvivorsMode(const Surface &out)
 	if (CurrentRun.finished) DrawHalfTransparentRectTo(out, left, top, width, 190);
 	if (CurrentRun.finished) {
 		DrawString(out, CurrentRun.campaign.victory ? "DAMNATION CONQUERED" : "YOUR WATCH HAS ENDED", Rectangle { { left + 8, top + 14 }, { width - 16, 30 } }, { .flags = UiFlags::ColorGold | UiFlags::AlignCenter });
-		DrawString(out, std::format("{} acts   {} bosses   {} kills   Level {}\n{}\n{}Esc or controller A/B/Start: Survivors Camp.", CurrentRun.campaign.actsCleared, CurrentRun.bosses, CurrentRun.kills, CurrentPeer().level, SurvivorsProgressionStatus(), gbIsMultiplayer ? "" : "V: Shop   "), Rectangle { { left + 16, top + 58 }, { width - 32, 120 } }, { .flags = UiFlags::AlignCenter });
+		const bool unlocked = CurrentRun.campaign.victory && CurrentRun.difficulty < 2;
+		// Spell out what carries over: players finished a run without finding the Campfire rewards.
+		DrawString(out, std::format("{} acts   {} bosses   {} kills   Level {}\n+{} Soul Shards for Campfire gifts{}\nYour gear is kept. Level and gifts start fresh each hunt.\n{}\n{}Esc or controller A/B/Start: Survivors Camp.", CurrentRun.campaign.actsCleared, CurrentRun.bosses, CurrentRun.kills, CurrentPeer().level, CurrentRun.shardReward, unlocked ? std::format("   {} unlocked", DifficultyNames[CurrentRun.difficulty + 1]) : "", SurvivorsProgressionStatus(), gbIsMultiplayer ? "" : "V: Shop   "), Rectangle { { left + 16, top + 58 }, { width - 32, 120 } }, { .flags = UiFlags::AlignCenter });
 	} else {
 		const Size screen { out.w(), out.h() };
 		const auto panel = SurvivorsUpgradePanelRect(screen);

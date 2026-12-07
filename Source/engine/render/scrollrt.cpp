@@ -90,6 +90,7 @@
 #include "qol/visual_store.h"
 #include "qol/xpbar.h"
 #include "stores.h"
+#include "solo_party.h"
 #include "towners.h"
 #include "utils/algorithm/container.hpp"
 #include "utils/attributes.h"
@@ -516,6 +517,41 @@ uint8_t GetPlayerOutlineColor(int id)
 	return PlayerOutlineColors[id];
 }
 
+void DrawListeningBadge(const Surface &out, Point top)
+{
+	// Palette-native microphone silhouette. The ring pulses; the mic stays legible.
+	constexpr std::string_view pixels[] = {
+		"      #####      ",
+		"    ##.....##    ",
+		"   #...MMM...#   ",
+		"  #...MMMMM...#  ",
+		" #....MMMMM....# ",
+		" #..M.MMMMM.M..# ",
+		"#...M.MMMMM.M...#",
+		"#...M..MMM..M...#",
+		"#....M.....M....#",
+		"#.....MMMMM.....#",
+		" #......M......# ",
+		" #....MMMMM....# ",
+		"  #...........#  ",
+		"   #.........#   ",
+		"    ##.....##    ",
+		"      #####      ",
+	};
+	const bool bright = (SDL_GetTicks() / 230) % 2 == 0;
+	for (size_t y = 0; y < std::size(pixels); ++y) {
+		for (size_t x = 0; x < pixels[y].size(); ++x) {
+			const char pixel = pixels[y][x];
+			if (pixel == ' ')
+				continue;
+			const uint8_t color = pixel == 'M' ? PAL16_GRAY + 1
+			    : pixel == '#' ? PAL16_YELLOW + (bright ? 1 : 9)
+			                   : PAL16_GRAY + 13;
+			out.SetPixel(top + Displacement { static_cast<int>(x), static_cast<int>(y) }, color);
+		}
+	}
+}
+
 /**
  * @brief Render a player sprite
  * @param out Output buffer
@@ -532,6 +568,9 @@ void DrawPlayer(const Surface &out, const Player &player, Point tilePosition, Po
 
 	const ClxSprite sprite = player.currentSprite();
 	const Point spriteBufferPosition = targetBufferPosition + player.getRenderingOffset(sprite);
+	if (&player == MyPlayer && !player.hasNoLife() && AwakenSoloListening()) {
+		DrawListeningBadge(out, spriteBufferPosition + Displacement { sprite.width() / 2 - 8, -static_cast<int>(sprite.height()) - 23 });
+	}
 
 	// Opt-in HD body (hd_sprites.hpp): replaces the classic body blit and its hover outline (the GPU outlines the HD
 	// figure instead); infravision stays classic.
@@ -2518,6 +2557,12 @@ void DrawAndBlit()
 
 	LatchHybridWorldFrame(CurrentHybridLatchInput());
 
+	static bool listeningWasVisible = false;
+	const bool listening = AwakenSoloListening();
+	if (listening || listeningWasVisible)
+		RedrawViewport();
+	listeningWasVisible = listening;
+
 	int hgt = 0;
 	bool drawHealth = IsRedrawComponent(PanelDrawComponent::Health);
 	bool drawMana = IsRedrawComponent(PanelDrawComponent::Mana);
@@ -2589,6 +2634,7 @@ void DrawAndBlit()
 		DrawPartyMemberInfoPanel(ui);
 
 	DrawSurvivorsMode(ui);
+	DrawAwakenSoloParty(ui);
 	DrawCursor(ui);
 
 	DrawFPS(ui);

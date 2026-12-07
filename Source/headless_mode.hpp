@@ -10,13 +10,13 @@ namespace devilution {
 extern DVL_API_FOR_TEST bool HeadlessMode;
 
 /**
- * @brief A headless multiplayer companion driven by the s1 debug bridge (`--headless`).
+ * @brief A headless multiplayer companion driven by the debug bridge (`--headless`).
  *
  * Tests also set HeadlessMode but must keep the normal game flow, so companion-only behaviour checks this instead.
  */
 inline bool CompanionHeadless()
 {
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 	return HeadlessMode;
 #else
 	return false;

@@ -4,8 +4,8 @@
  * Implementation of functionality for printing the ingame chat messages.
  */
 #include "plrmsg.h"
-#ifdef DAMNATION_S1_BRIDGE
-#include "s1_bridge.hpp"
+#ifdef DAMNATION_DEBUG_BRIDGE
+#include "debug_bridge.hpp"
 #endif
 
 #include <algorithm>
@@ -84,8 +84,8 @@ void EventPlrMsg(std::string_view text, UiFlags style)
 
 void SendPlrMsg(Player &player, std::string_view text)
 {
-#ifdef DAMNATION_S1_BRIDGE
-	s1_bridge::RecordChat(player.getId(), text);
+#ifdef DAMNATION_DEBUG_BRIDGE
+	debug_bridge::RecordChat(player.getId(), text);
 #endif
 	PlayerMessage &message = GetNextMessage();
 
@@ -101,8 +101,8 @@ void SendPlrMsg(Player &player, std::string_view text)
 
 void InitPlrMsg()
 {
-#ifdef DAMNATION_S1_BRIDGE
-	s1_bridge::ResetChat();
+#ifdef DAMNATION_DEBUG_BRIDGE
+	debug_bridge::ResetChat();
 #endif
 	Messages = {};
 }

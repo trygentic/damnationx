@@ -4,6 +4,7 @@
  * Implementation of monster functionality, AI, actions, spawning, loading, etc.
  */
 #include "monster.h"
+#include "solo_party.h"
 #include "dvlnet/async_runtime.h"
 
 #include <algorithm>
@@ -698,7 +699,7 @@ void UpdateEnemy(Monster &monster)
 		for (size_t pnum = 0; pnum < Players.size(); pnum++) {
 			const Player &player = Players[pnum];
 			if (!player.plractive || !player.isOnActiveLevel() || player._pLvlChanging
-			    || (player.hasNoLife() && gbIsMultiplayer))
+			    || (player.hasNoLife() && (gbIsMultiplayer || IsAwakenSoloCompanion(player))))
 				continue;
 			const bool sameroom = (dTransVal[position.x][position.y] == dTransVal[player.position.tile.x][player.position.tile.y]);
 			const int dist = position.WalkingDistance(player.position.tile);
@@ -986,6 +987,11 @@ void SpawnLoot(Monster &monster, bool sendmsg)
 		CreateMagicWeapon(monster.position.tile, ItemType::Bow, ICURS_LONG_WAR_BOW, sendmsg, false);
 		CreateSpellBook(monster.position.tile, SpellID::Apocalypse, sendmsg, false);
 	} else if (!monster.isPlayerMinion()) {
+		// Survivors kills hundreds of monsters an act. Native drop rates bury the
+		// floor (and hit the ground item cap, which blocks dropping from the
+		// inventory), so ordinary swarm monsters drop one time in five.
+		if (IsSurvivorsMode() && !monster.isUnique() && static_cast<int>(monster.getId()) != SurvivorsBossMonsterId() && GenerateRnd(5) != 0)
+			return;
 		SpawnItem(monster, monster.position.tile, sendmsg);
 	}
 }
@@ -1255,7 +1261,7 @@ void MonsterAttackPlayer(Monster &monster, Player &player, int hit, int minDam, 
 	if (blkper < blk) {
 		const Direction dir = GetDirection(player.position.tile, monster.position.tile);
 		StartPlrBlock(player, dir);
-		if (AsyncNetOwnsPlayer(player) && player.wReflections > 0) {
+		if ((AsyncNetOwnsPlayer(player) || IsAwakenSoloCompanion(player)) && player.wReflections > 0) {
 			int dam = GenerateRnd(((maxDam - minDam) << 6) + 1) + (minDam << 6);
 			dam = std::max(dam + (player._pIGetHit << 6), 64);
 			CheckReflect(monster, player, dam);
@@ -1268,7 +1274,7 @@ void MonsterAttackPlayer(Monster &monster, Player &player, int hit, int minDam, 
 	// New method fixes a bug which caused the maximum possible damage value to be 63/64ths too low.
 	int dam = RandomIntBetween(minDam << 6, maxDam << 6);
 	dam = std::max(dam + (player._pIGetHit << 6), 64);
-	if (AsyncNetOwnsPlayer(player)) {
+	if (AsyncNetOwnsPlayer(player) || IsAwakenSoloCompanion(player)) {
 		if (player.wReflections > 0) {
 			const int reflectedDamage = CheckReflect(monster, player, dam);
 			dam = std::max(dam - reflectedDamage, 0);

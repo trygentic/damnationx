@@ -379,6 +379,9 @@ int GetSFXLength(SfxID nSFX)
 {
 	if (host::IsActive())
 		return host::SfxLengthMs(static_cast<int16_t>(nSFX)); // embedded: no mixer, the length comes from the file
+	// No sound table (a headless game never loads it): no length; the quest text estimates its own speed.
+	if (static_cast<size_t>(nSFX) >= sgSFX.size())
+		return 0;
 	TSFX &sfx = sgSFX[static_cast<int16_t>(nSFX)];
 	if (sfx.pSnd == nullptr)
 		sfx.pSnd = sound_file_load(sfx.pszName.c_str(),

@@ -42,6 +42,7 @@ EMSCRIPTEN_KEEPALIVE uint32_t dx_host_hover_info(uint8_t * text, uint32_t capaci
 EMSCRIPTEN_KEEPALIVE void dx_host_set_hud_visible(bool visible) { HostSetHudVisible(visible); }
 EMSCRIPTEN_KEEPALIVE bool dx_host_toggle_run() { return HostToggleRun(); }
 EMSCRIPTEN_KEEPALIVE void dx_host_set_hero_voice_d2(bool d2) { HostSetHeroVoiceD2(d2); }
+EMSCRIPTEN_KEEPALIVE void dx_host_set_hd_hero_imposter(bool enabled) { HostSetHdHeroImposter(enabled); }
 EMSCRIPTEN_KEEPALIVE bool dx_host_init(const HostInitParams * params) { BrowserInitResult = HostInit(*params); return BrowserInitResult; }
 EMSCRIPTEN_KEEPALIVE int32_t dx_host_import_d2_sounds(const char * install, const char * output, const char * maps) { return HostImportD2Sounds(install, output, maps); }
 EMSCRIPTEN_KEEPALIVE void dx_host_submit_input(const HostInputFrame * input) { HostSubmitInput(*input); }
@@ -58,6 +59,7 @@ EMSCRIPTEN_KEEPALIVE void dx_host_set_external_door_models(uint32_t mask) { Host
 EMSCRIPTEN_KEEPALIVE void dx_host_set_external_door_aperture(uint32_t family, uint32_t width, uint32_t height) { HostSetExternalDoorAperture(family, width, height); }
 EMSCRIPTEN_KEEPALIVE void dx_host_set_render_mode(HostRenderMode mode) { HostSetRenderMode(mode); }
 EMSCRIPTEN_KEEPALIVE HostRenderMode dx_host_get_render_mode() { return HostGetRenderMode(); }
+EMSCRIPTEN_KEEPALIVE void dx_host_set_usage_graphics(const char * fields) { HostSetUsageGraphics(fields); }
 EMSCRIPTEN_KEEPALIVE uint32_t dx_host_installed_packs() { return HostInstalledPacks(); }
 EMSCRIPTEN_KEEPALIVE const char * dx_host_hd_directory() { return HostHdDirectory(); }
 EMSCRIPTEN_KEEPALIVE const HostHdFrame * dx_host_hd_snapshot() { return &HostHdSnapshot(); }

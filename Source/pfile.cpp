@@ -57,6 +57,7 @@
 #include "mods/mod_identity.h"
 #include "mpq/mpq_common.hpp"
 #include "pack.h"
+#include "solo_party.h"
 #include "qol/stash.h"
 #include "tables/playerdat.hpp"
 #include "utils/endian_read.hpp"
@@ -588,6 +589,8 @@ void pfile_write_hero(SaveWriter &saveWriter, bool writeGameData)
 	if (!gbVanilla) {
 		SaveHotkeys(saveWriter, myPlayer);
 		SaveHeroItems(saveWriter, myPlayer);
+		if (HirelingsEnabled())
+			SaveHirelings(saveWriter);
 	}
 }
 
@@ -742,6 +745,15 @@ void sfile_write_stash()
 	SaveStash(stashWriter);
 
 	Stash.dirty = false;
+}
+
+bool pfile_has_saved_game(uint32_t saveNum)
+{
+	if (gbIsMultiplayer || saveNum >= MAX_CHARACTERS)
+		return false;
+	auto archive = OpenSaveArchive(saveNum);
+	PlayerPack pack;
+	return archive && ReadHero(*archive, &pack) && ArchiveContainsGame(*archive);
 }
 
 bool pfile_ui_set_hero_infos(bool (*uiAddHeroInfo)(_uiheroinfo *))
@@ -1658,6 +1670,8 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 	LoadHeroItems(player);
 	RemoveAllInvalidItems(player);
 	CalcPlrInv(player, false);
+	if (&player == MyPlayer)
+		LoadHirelings();
 }
 
 void pfile_save_level()

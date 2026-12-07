@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run fresh native Survivors campaigns at real 20 Hz, in parallel isolated profiles.
 
-Requires a TCP-enabled DAMNATION_S1_BRIDGE build and the user's Diablo data.
+Requires a TCP-enabled DAMNATION_DEBUG_BRIDGE build and the user's Diablo data.
 The production bot issues ordinary movement, gift and belt-potion commands. This
 runner never edits hero stats, grants XP, skips acts, kills enemies or speeds time.
 A failed/dead run is reported as a failure rather than called a full-length pass.

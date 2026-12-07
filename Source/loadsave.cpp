@@ -4,6 +4,7 @@
  * Implementation of save game functionality.
  */
 #include "loadsave.h"
+#include "solo_party.h"
 
 #include <climits>
 #include <cstddef>
@@ -33,6 +34,7 @@
 #include "monster.h"
 #include "monsters/validation.hpp"
 #include "mpq/mpq_common.hpp"
+#include "pack.h"
 #include "pfile.h"
 #include "survivors.h"
 #include "plrmsg.h"
@@ -2535,6 +2537,8 @@ std::expected<void, std::string> LoadGame(bool firstflag)
 	Player &myPlayer = *MyPlayer;
 
 	LoadPlayer(file, myPlayer);
+	// Loading in game does not reread the hero file: its companions come back as they were saved.
+	LoadHirelings();
 
 	if (sgGameInitInfo.nDifficulty < DIFF_NORMAL || sgGameInitInfo.nDifficulty > DIFF_HELL)
 		sgGameInitInfo.nDifficulty = DIFF_NORMAL;
@@ -2619,8 +2623,10 @@ std::expected<void, std::string> LoadGame(bool firstflag)
 			dFlags[i][j] = static_cast<DungeonFlag>(file.NextLE<uint8_t>()) & DungeonFlag::LoadedFlags;
 	}
 	for (int j = 0; j < MAXDUNY; j++) {
-		for (int i = 0; i < MAXDUNX; i++) // NOLINT(modernize-loop-convert)
-			dPlayer[i][j] = file.NextLE<int8_t>();
+		for (int i = 0; i < MAXDUNX; i++) { // NOLINT(modernize-loop-convert)
+			const int8_t occupant = file.NextLE<int8_t>();
+			dPlayer[i][j] = !gbIsMultiplayer && std::abs(occupant) > 1 ? 0 : occupant;
+		}
 	}
 
 	// skip dItem indexes, this gets populated in LoadDroppedItems
@@ -2695,6 +2701,7 @@ std::expected<void, std::string> LoadGame(bool firstflag)
 	RefreshFreeTownPortal();
 	SetUpMissileAnimationData();
 	RedoMissileFlags();
+	SpawnAwakenSoloParty();
 	gbProcessPlayers = IsDiabloAlive(!firstflag);
 
 	if (gbIsHellfireSaveGame != gbIsHellfire) {
@@ -2718,6 +2725,77 @@ void SaveHeroItems(SaveWriter &saveWriter, Player &player)
 		SaveItem(file, item);
 	for (const Item &item : player.SpdList)
 		SaveItem(file, item);
+}
+
+namespace {
+// 1: version, Hellfire flag, count, then per companion its slot, flags (1: fallen), its PlayerPack and its full worn and
+// belt items, as "hero" and "heroitems" keep the hero.
+constexpr uint8_t HirelingsVersion = 1;
+constexpr uint8_t HirelingDown = 1;
+} // namespace
+
+void SaveHirelings(SaveWriter &saveWriter)
+{
+	const size_t itemSize = gbIsHellfire ? HellfireItemSaveSize : DiabloItemSaveSize;
+	const size_t entrySize = 2 + sizeof(PlayerPack) + (static_cast<size_t>(NUM_INVLOC) + MaxBeltItems) * itemSize;
+	uint8_t count = 0;
+	for (int slot = 1; slot <= 2; ++slot)
+		count += IsHired(slot) ? 1 : 0;
+	// Nobody hired: no entry, as before hirelings, and none left over from a save before a dismissal.
+	if (count == 0) {
+		saveWriter.RemoveHashEntry("hirelings");
+		return;
+	}
+	SaveHelper file(saveWriter, "hirelings", 3 + 2 * entrySize);
+	file.WriteLE<uint8_t>(HirelingsVersion);
+	file.WriteLE<uint8_t>(gbIsHellfire ? 1 : 0);
+	file.WriteLE<uint8_t>(count);
+	for (int slot = 1; slot <= 2; ++slot) {
+		if (!IsHired(slot))
+			continue;
+		const Player &companion = Players[slot];
+		file.WriteLE<uint8_t>(static_cast<uint8_t>(slot));
+		file.WriteLE<uint8_t>(IsHirelingDown(slot) ? HirelingDown : 0);
+		PlayerPack pack;
+		PackPlayer(pack, companion);
+		file.WriteBytes(&pack, sizeof(pack));
+		for (const Item &item : companion.InvBody)
+			SaveItem(file, item);
+		for (const Item &item : companion.SpdList)
+			SaveItem(file, item);
+	}
+}
+
+void LoadHirelings()
+{
+	if (!HirelingsEnabled())
+		return;
+	ClearHirelings();
+	// Saves from before hirelings have no entry: nobody is hired.
+	LoadHelper file(OpenSaveArchive(gSaveNumber), "hirelings");
+	if (!file.IsValid(3) || file.NextLE<uint8_t>() != HirelingsVersion)
+		return;
+	const bool hellfireSaveGame = gbIsHellfireSaveGame;
+	gbIsHellfireSaveGame = file.NextBool8();
+	// Recreating items reseeds the game's random sequence; loading must not change what drops next.
+	const uint32_t seed = GetLCGEngineState();
+	const uint8_t count = file.NextLE<uint8_t>();
+	for (uint8_t i = 0; i < count && file.IsValid(2 + sizeof(PlayerPack)); ++i) {
+		const int slot = file.NextLE<uint8_t>();
+		const bool down = (file.NextLE<uint8_t>() & HirelingDown) != 0;
+		if (slot < 1 || slot > 2)
+			break;
+		PlayerPack pack;
+		file.NextBytes(&pack, sizeof(pack));
+		pack.bIsHellfire = gbIsHellfireSaveGame ? 1 : 0;
+		Player &companion = Players[slot];
+		UnPackPlayer(pack, companion);
+		LoadMatchingItems(file, companion, NUM_INVLOC, companion.InvBody);
+		LoadMatchingItems(file, companion, MaxBeltItems, companion.SpdList);
+		RestoreHireling(slot, down);
+	}
+	SetRndSeed(seed);
+	gbIsHellfireSaveGame = hellfireSaveGame;
 }
 
 void SaveSurvivorsBuyback(SaveWriter &writer, std::span<const Item> items, std::span<const int> prices)
@@ -2980,12 +3058,14 @@ void SaveGameData(SaveWriter &saveWriter)
 		for (int i = 0; i < ActiveLightCount; i++)
 			SaveLighting(&file, &Lights[ActiveLights[i]]);
 
-		const auto visionCount = static_cast<int32_t>(Players.size());
+		// A campaign game places its hired companions afresh after a load, each with its own vision. Only the hero's is kept,
+		// so the save is the same with or without them.
+		const auto visionCount = static_cast<int32_t>(HirelingsEnabled() ? 1 : Players.size());
 		file.WriteBE<int32_t>(visionCount + 1); // VisionId
 		file.WriteBE<int32_t>(visionCount);
 
-		for (const Player &player : Players)
-			SaveLighting(&file, &VisionList[player.getId()], true);
+		for (int32_t i = 0; i < visionCount; ++i)
+			SaveLighting(&file, &VisionList[i], true);
 	}
 
 	auto itemIndexes = SaveDroppedItems(file);
@@ -3002,8 +3082,11 @@ void SaveGameData(SaveWriter &saveWriter)
 			file.WriteLE<uint8_t>(static_cast<uint8_t>(dFlags[i][j] & DungeonFlag::SavedFlags));
 	}
 	for (int j = 0; j < MAXDUNY; j++) {
-		for (int i = 0; i < MAXDUNX; i++) // NOLINT(modernize-loop-convert)
-			file.WriteLE<int8_t>(dPlayer[i][j]);
+		for (int i = 0; i < MAXDUNX; i++) { // NOLINT(modernize-loop-convert)
+			const int8_t occupant = dPlayer[i][j];
+			// Solo companions are recreated on load and do not own save slots.
+			file.WriteLE<int8_t>(!gbIsMultiplayer && std::abs(occupant) > 1 ? 0 : occupant);
+		}
 	}
 
 	SaveDroppedItemLocations(file, itemIndexes);

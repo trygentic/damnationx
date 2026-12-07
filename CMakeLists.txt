@@ -35,9 +35,20 @@ option(USE_SDL3 "Use SDL3 instead of SDL2" OFF)
 option(DEVILUTIONX_WEBGPU "Build the shared WebGPU client" OFF)
 cmake_dependent_option(DEVILUTIONX_XR "Build VR support: OpenXR on Android (Quest) and Windows, WebXR in the browser (docs/design/vr.md)" OFF "DEVILUTIONX_WEBGPU" OFF)
 option(NONET "Disable network support" OFF)
-option(DAMNATION_S1_BRIDGE "Debug: loopback bridge on 127.0.0.1:8793 for an external decision loop" OFF)
+option(DAMNATION_DEBUG_BRIDGE "Debug: loopback bridge on 127.0.0.1:8793 with full control of the game, for bots and tests" OFF)
+# Source/unrest_required.hpp: the game starts only with a fresh token from the DamnationX launcher, which Unrest starts.
+# On in the macOS and Windows release scripts (tools/release-tools), always with the launcher's require-unrest feature.
+option(DAMNATION_REQUIRE_UNREST "Start only from the Unrest launcher (not in debug, browser or Android builds)" OFF)
 # Embedding API (Source/host/host_api.hpp, docs/design/bevy-host.md): also builds the game as the static library
 # damnationx_host for a host that owns the window, loop, input, audio and world rendering. Normal targets are unchanged.
+option(DX_NATIVE_COMPANION_VOICE "Build local Whisper push-to-talk for single-player companions" OFF)
+set(DX_WHISPER_SOURCE "" CACHE PATH "Path to the pinned whisper.cpp source tree")
+if(DX_NATIVE_COMPANION_VOICE)
+  if(USE_SDL1 OR EMSCRIPTEN OR NOT EXISTS "${DX_WHISPER_SOURCE}/include/whisper.h")
+    message(FATAL_ERROR "Native companion voice requires SDL2/SDL3 desktop and DX_WHISPER_SOURCE.")
+  endif()
+  set(DEVILUTIONX_DISABLE_EXCEPTIONS OFF CACHE BOOL "Enable C++ futures for companion voice" FORCE)
+endif()
 option(DAMNATIONX_HOST_LIB "Also build the game as a static library for an embedding host (Bevy)" OFF)
 cmake_dependent_option(PACKET_ENCRYPTION "Encrypt network packets" ON "NOT NONET" OFF)
 # The gettext[tools] package takes a very long time to install
@@ -652,8 +663,8 @@ if(APPLE)
     # iOS keeps saves in the app container, which follows the bundle id.
     set(MACOSX_BUNDLE_GUI_IDENTIFIER com.diasurgical.devilutionx)
   else()
-    # Own identity so damnationx:// links never open stock DevilutionX. Saves and
-    # diablo.ini stay in SDL_GetPrefPath("diasurgical", "devilution"), not keyed by this id.
+    # Own identity, apart from stock DevilutionX. Saves and diablo.ini stay in
+    # SDL_GetPrefPath("diasurgical", "devilution"), not keyed by this id.
     set(MACOSX_BUNDLE_GUI_IDENTIFIER net.damnationx)
   endif()
   set(MACOSX_BUNDLE_COPYRIGHT Unlicense)

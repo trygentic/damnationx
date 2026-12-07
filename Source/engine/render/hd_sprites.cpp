@@ -286,16 +286,25 @@ bool RecordInstance(const Surface &out, int clipIndex, int frame, Point pivot, i
 	    static_cast<float>(pivot.y - TileCentre.deltaY), lightTableIndex, /*dropShadow=*/true, selfLit, tint);
 }
 
+/** The desktop host renders the local hero's imposter itself (HdSpritesSetHostHeroImposter). */
+bool HostHeroImposter = false;
+
 /**
  * The external clip a 3D warrior imposter of player `playerId` is drawn through (render3d/skinned_renderer.hpp): one
- * frame of the bake camera's cell, in the left half of a [colour | normal] texture the skinned renderer fills.
+ * frame of the bake camera's cell, in the left half of a [colour | normal] texture the skinned renderer fills. The
+ * desktop host fills a colour-only cell (no normal half).
  */
 int ImposterClip(uint8_t playerId)
 {
 	hd_sprites::ClipInfo clip;
 	clip.key = StrCat("render3d/warrior/p", static_cast<int>(playerId));
+#if DEVILUTIONX_WEBGPU
 	clip.frames = 2;
 	clip.cols = 2;
+#else
+	clip.frames = 1;
+	clip.cols = 1;
+#endif
 	clip.cellWidth = render3d::kImposterCellSize;
 	clip.cellHeight = render3d::kImposterCellSize;
 	clip.pivotX = render3d::kImposterPivotX;
@@ -371,6 +380,11 @@ bool HdSpritesIndexSettled()
 	return CurrentIndexState == IndexState::Loaded || CurrentIndexState == IndexState::Failed;
 }
 
+void HdSpritesSetHostHeroImposter(bool enabled)
+{
+	HostHeroImposter = enabled;
+}
+
 int HdSpritesAppendClip(const hd_sprites::ClipInfo &clip)
 {
 	if (const int existing = Index.find(clip.key); existing >= 0)
@@ -396,6 +410,16 @@ bool HdSpritesDrawPlayer(const Surface &out, const Player &player, Point targetB
 		// hd/sprites.txt is still being fetched (the first frames in game): the body is about to be HD, so draw none
 		// rather than flashing the classic one. A failed index or a pass without HD sprites keeps the classic body.
 		return WorldPassAllowed && CurrentIndexState == IndexState::Loading && player._pClass == HeroClass::Warrior;
+	}
+	// The desktop host draws the local hero's 3D model into the imposter clip.
+	if (HostHeroImposter && &player == MyPlayer) {
+		const int clip = ImposterClip(player.getId());
+		if (clip >= 0) {
+			Point pivot = targetBufferPosition + TileCentre;
+			pivot += player.position.GetDrawnScreenOffset(player.isWalking(), player._pdir, player.AnimInfo);
+			RecordInstance(out, clip, 0, pivot, lightTableIndex);
+			return true;
+		}
 	}
 	// Supported skinned Warrior/Rogue states render as imposters through an external clip;
 	// the prerendered clips below stay the fallback when the model cannot draw this player.

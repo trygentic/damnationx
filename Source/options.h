@@ -210,11 +210,25 @@ public:
 	    , value(defaultValue)
 	{
 	}
+	/** @brief The stored value; a lock does not change it. */
 	[[nodiscard]] bool operator*() const
 	{
 		return value;
 	}
+	/** @brief Does nothing while the option is locked. */
 	void SetValue(bool value);
+	/**
+	 * @brief Shows the option as `shownValue` and ignores changes until the game exits. The stored value, and what is
+	 * saved to the settings file, stay as they were.
+	 * @param note Untranslated line shown above the description, saying why it can't be changed.
+	 */
+	void Lock(bool shownValue, const char *note);
+	[[nodiscard]] bool IsLocked() const
+	{
+		return lockNote != nullptr;
+	}
+	/** @brief Why the option is locked (translated), or empty. */
+	[[nodiscard]] std::string_view GetLockNote() const;
 
 	[[nodiscard]] OptionEntryType GetType() const override;
 	[[nodiscard]] std::string_view GetValueDescription() const override;
@@ -224,6 +238,8 @@ public:
 private:
 	bool defaultValue;
 	bool value;
+	bool shownValue = false;
+	const char *lockNote = nullptr;
 };
 
 /**
@@ -867,6 +883,14 @@ struct NetworkOptions : OptionCategoryBase {
 	/** @brief What network port to use. */
 	OptionEntryInt<uint16_t> port;
 	OptionEntryBoolean publicLobbyNoticeAccepted;
+	/** @brief Send anonymous usage statistics to the lobby (docs/privacy.md). Off until the player opts in. */
+	OptionEntryBoolean shareUsageStats;
+	/** @brief The first-run usage statistics question has been answered. */
+	OptionEntryBoolean usageStatsAsked;
+	/** @brief Which version of that question was answered (usage_metrics.cpp ConsentVersion); 0 before any. */
+	OptionEntryInt<int> usageStatsConsentVersion;
+	/** @brief Random id sent with usage statistics, created on the first send. */
+	char szUsageInstallId[33];
 };
 
 struct ChatOptions : OptionCategoryBase {

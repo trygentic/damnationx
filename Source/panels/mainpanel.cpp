@@ -53,7 +53,7 @@ void RenderMainButton(const Surface &out, int buttonId, std::string_view text, i
 {
 	const Point panelPosition { MainPanelButtonRect[buttonId].position + Displacement { 4, 17 } };
 	DrawButtonOnPanel(panelPosition, text, frame);
-	if (IsChatAvailable())
+	if (ChatMayBecomeAvailable())
 		DrawButtonOnPanel(panelPosition + Displacement { 0, GetMainPanel().size.height + 16 }, text, frame);
 
 	const Point position { 0, 19 * buttonId };
@@ -96,7 +96,7 @@ std::expected<void, std::string> LoadMainPanel()
 	PanelButtonDown = SurfaceToClx(*out, NumButtonSprites);
 	out = std::nullopt;
 
-	if (IsChatAvailable()) {
+	if (ChatMayBecomeAvailable()) {
 		OptionalOwnedClxSpriteList talkButton = LoadClx("data\\talkbutton.clx");
 		const int talkButtonWidth = (*talkButton)[0].width();
 

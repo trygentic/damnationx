@@ -231,7 +231,8 @@ void AddSpriteDraws(float fade)
 			continue;
 		const int frame = std::clamp(instance.frame, 0, clip.frames - 1);
 		HostHdDraw draw {};
-		draw.texture = UseTexture(HostTextureKind::SpriteClip, static_cast<uint32_t>(instance.clip), clip.png, clip.sheetWidth(), clip.sheetHeight(), false);
+		// External clips (the host-drawn hero imposter) have no file: their key names the texture.
+		draw.texture = UseTexture(HostTextureKind::SpriteClip, static_cast<uint32_t>(instance.clip), clip.png.empty() ? clip.key : clip.png, clip.sheetWidth(), clip.sheetHeight(), false);
 		draw.kind = HostHdDrawKind::Sprite;
 		draw.flags = (instance.dropShadow ? kHdDropShadow : 0) | (instance.selfLit ? kHdSelfLit : 0) | (instance.outlineColor >= 0 ? kHdOutline : 0);
 		draw.maskIndex = static_cast<uint32_t>(i);

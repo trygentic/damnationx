@@ -43,6 +43,7 @@ void InitLevelCursor();
 void CheckRportal();
 void CheckTown();
 void CheckCursMove();
+Point GetAwakenVoicePointerTile();
 /**
  * @brief The dungeon tile under a screen position (the mouse picking of CheckCursMove, at the current zoom level).
  * @param flipflag set when the position is in the half of the tile that prefers the neighbouring tile

@@ -28,7 +28,12 @@ if (( !skip_build )); then
   fi
   "${configure[@]}"
   cmake --build "$build" --target damnationx_core -j "$jobs"
-  cargo build --locked -p damnationx_host --target wasm32-unknown-unknown --release -j "$jobs"
+  # The flecs C library needs a wasm-aware archiver: macOS ar writes an archive whose
+  # symbol index rust-lld cannot read, so every ecs_* symbol comes up undefined.
+  llvm=$(em-config LLVM_ROOT)
+  AR_wasm32_unknown_unknown="${AR_wasm32_unknown_unknown:-$llvm/llvm-ar}" \
+  RANLIB_wasm32_unknown_unknown="${RANLIB_wasm32_unknown_unknown:-$llvm/llvm-ranlib}" \
+    cargo build --locked -p damnationx_host --target wasm32-unknown-unknown --release -j "$jobs"
 fi
 if [[ -z "$wasm" ]]; then
   target=$(cargo metadata --no-deps --format-version=1 | node -e 'let s="";process.stdin.on("data",c=>s+=c).on("end",()=>process.stdout.write(JSON.parse(s).target_directory))')

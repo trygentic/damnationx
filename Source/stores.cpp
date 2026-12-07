@@ -3,7 +3,9 @@
  *
  * Implementation of functionality for stores and towner dialogs.
  */
+#include "solo_party.h"
 #include "stores.h"
+#include "dvlnet/async_hirelings.h"
 #include "dvlnet/async_runtime.h"
 
 #include <algorithm>
@@ -1247,6 +1249,12 @@ void StartTalk()
 	AddOptionsBackButton();
 }
 
+// The tavern's hiring lines: each class Ogden hires out with its level and price, then one line for each companion the
+// hero can send home.
+constexpr int TavernHireLine = 14;
+constexpr int HireClassLine = 6;
+constexpr int DismissLine = 12;
+
 void StartTavern()
 {
 	IsTextFullSize = false;
@@ -1255,8 +1263,76 @@ void StartTavern()
 	AddSText(0, 3, _("Rising Sun"), UiFlags::ColorWhitegold | UiFlags::AlignCenter, false);
 	AddSText(0, 9, _("Would you like to:"), UiFlags::ColorWhitegold | UiFlags::AlignCenter, false);
 	AddSText(0, 12, _("Talk to Ogden"), UiFlags::ColorBlue | UiFlags::AlignCenter, true);
+	// In a multiplayer room without hirelings the line stays, and choosing it says why (AsyncNetRefuseHirelingsHere).
+	if (HirelingsEnabled() || gbIsMultiplayer)
+		AddSText(0, TavernHireLine, _("Hire a companion"), UiFlags::ColorWhite | UiFlags::AlignCenter, true);
 	AddSText(0, 18, _("Leave the tavern"), UiFlags::ColorWhite | UiFlags::AlignCenter, true);
 	AddSLine(5);
+	CurrentItemIndex = 20;
+}
+
+std::string_view HirelingTitle(HeroClass heroClass)
+{
+	switch (heroClass) {
+	case HeroClass::Warrior: return _("Warrior");
+	case HeroClass::Rogue: return _("Rogue");
+	default: return _("Sorcerer");
+	}
+}
+
+// Who is hired, as (slot, class): the party slots in single player; this player's hirelings in a multiplayer room, slot 0
+// for one on the bench (async_hirelings.h).
+std::vector<std::pair<int, HeroClass>> HiredCompanions()
+{
+	std::vector<std::pair<int, HeroClass>> hired;
+	if (!gbIsMultiplayer) {
+		for (int slot = 1; slot <= 2; ++slot)
+			if (IsHired(slot))
+				hired.emplace_back(slot, Players[slot]._pClass);
+		return hired;
+	}
+	for (const net::async::HostActor &entry : AsyncNetHostActors())
+		if (entry.owner == MyPlayerId)
+			hired.emplace_back(entry.seated() ? entry.slot : 0, static_cast<HeroClass>(entry.heroClass));
+	return hired;
+}
+
+// The gold a hire can spend: the host takes a multiplayer hire from the gold the hero carries.
+uint32_t HireGold()
+{
+	return gbIsMultiplayer ? static_cast<uint32_t>(MyPlayer->_pGold) : TotalPlayerGold();
+}
+
+void StartTavernHire()
+{
+	IsTextFullSize = false;
+	HasScrollbar = false;
+	const int level = MyPlayer->getCharacterLevel();
+	const auto hired = HiredCompanions();
+	const bool full = hired.size() >= 2;
+	AddSText(0, 1, _("Companions for hire"), UiFlags::ColorWhitegold | UiFlags::AlignCenter, false);
+	AddSText(0, 3, FormatRuntime(_("Your gold: {:s}"), FormatInteger(HireGold())), UiFlags::ColorWhitegold | UiFlags::AlignCenter, false);
+	AddSLine(5);
+	int line = HireClassLine;
+	for (const HeroClass heroClass : HirelingClasses) {
+		if (std::any_of(hired.begin(), hired.end(), [&](const auto &companion) { return companion.second == heroClass; })) {
+			AddSText(20, line, FormatRuntime(_("{:s} - with you"), HirelingTitle(heroClass)), UiFlags::ColorWhitegold, false);
+		} else {
+			AddSText(20, line, FormatRuntime(_("{:s}, level {:d}"), HirelingTitle(heroClass), level), full ? UiFlags::ColorWhitegold : UiFlags::ColorWhite, !full);
+			AddSTextVal(line, HirelingPrice(*MyPlayer));
+		}
+		line += 2;
+	}
+	line = DismissLine;
+	for (const auto &[slot, heroClass] : hired) {
+		if (slot == 0)
+			continue;
+		AddSText(0, line, FormatRuntime(_("Dismiss the {:s}"), HirelingTitle(heroClass)), UiFlags::ColorWhite | UiFlags::AlignCenter, true);
+		line += 2;
+	}
+	if (full)
+		AddSText(0, 16, _("Your party is full"), UiFlags::ColorWhitegold | UiFlags::AlignCenter, false);
+	AddOptionsBackButton();
 	CurrentItemIndex = 20;
 }
 
@@ -2047,10 +2123,52 @@ void TavernEnter()
 		OldActiveStore = TalkID::Tavern;
 		StartStore(TalkID::Gossip);
 		break;
+	case TavernHireLine:
+		if (HirelingsEnabled() || (gbIsMultiplayer && !AsyncNetRefuseHirelingsHere()))
+			StartStore(TalkID::TavernHire);
+		break;
 	case 18:
 		ActiveStore = TalkID::None;
 		break;
 	}
+}
+
+void TavernHireEnter()
+{
+	if (CurrentTextLine == BackButtonLine()) {
+		StartStore(TalkID::Tavern);
+		CurrentTextLine = TavernHireLine;
+		return;
+	}
+	const int line = CurrentTextLine;
+	if (line >= HireClassLine && line < HireClassLine + 2 * static_cast<int>(HirelingClasses.size())) {
+		OldTextLine = line;
+		OldScrollPos = ScrollPos;
+		OldActiveStore = TalkID::TavernHire;
+		const HeroClass heroClass = HirelingClasses[(line - HireClassLine) / 2];
+		// In a multiplayer room the host hires: it checks the gold and the tavern again and answers (async_hirelings.h).
+		const bool noGold = gbIsMultiplayer ? HireGold() < static_cast<uint32_t>(HirelingPrice(*MyPlayer))
+		                                    : HireCompanion(*MyPlayer, heroClass) == HireResult::NotEnoughGold;
+		if (noGold) {
+			StartStore(TalkID::NoMoney);
+			return;
+		}
+		if (gbIsMultiplayer)
+			AsyncNetRequestHire(heroClass);
+	} else if (line >= DismissLine) {
+		int nth = (line - DismissLine) / 2;
+		for (const auto &[slot, heroClass] : HiredCompanions()) {
+			if (slot == 0 || nth-- != 0)
+				continue;
+			if (gbIsMultiplayer)
+				AsyncNetRequestDismiss(static_cast<uint8_t>(slot));
+			else
+				DismissCompanion(*MyPlayer, slot);
+			break;
+		}
+	}
+	StartStore(TalkID::TavernHire);
+	CurrentTextLine = BackButtonLine();
 }
 
 void BarmaidEnter()
@@ -2416,11 +2534,25 @@ void StartStore(TalkID s)
 	case TalkID::Tavern:
 		StartTavern();
 		break;
+	case TalkID::TavernHire:
+		StartTavernHire();
+		break;
 	case TalkID::Drunk:
 		StartDrunk();
 		break;
 	case TalkID::Barmaid:
 		StartBarmaid();
+		break;
+	case TalkID::AwakenRogue:
+	case TalkID::AwakenSorcerer:
+		IsTextFullSize = false;
+		HasScrollbar = false;
+		CurrentItemIndex = 20;
+		AddSText(0, 2, Players[gbIsMultiplayer ? AwakenSoloPartyDialogSlot() : (s == TalkID::AwakenRogue ? 1 : 2)]._pName, UiFlags::ColorWhitegold | UiFlags::AlignCenter, false);
+		AddSLine(5);
+		for (size_t i = 0; i < SoloPartyCommands.size(); ++i)
+			AddSText(0, 8 + 2 * static_cast<int>(i), SoloPartyCommands[i].label, UiFlags::ColorWhite | UiFlags::AlignCenter, true);
+		AddSText(0, 18, _("Say goodbye"), UiFlags::ColorWhite | UiFlags::AlignCenter, true);
 		break;
 	case TalkID::None:
 		break;
@@ -2583,11 +2715,17 @@ void StoreESC()
 	case TalkID::Tavern:
 	case TalkID::Drunk:
 	case TalkID::Barmaid:
+	case TalkID::AwakenRogue:
+	case TalkID::AwakenSorcerer:
 		ActiveStore = TalkID::None;
 		break;
 	case TalkID::Gossip:
 		StartStore(OldActiveStore);
 		CurrentTextLine = OldTextLine;
+		break;
+	case TalkID::TavernHire:
+		StartStore(TalkID::Tavern);
+		CurrentTextLine = TavernHireLine;
 		break;
 	case TalkID::SmithBuy:
 		StartStore(TalkID::Smith);
@@ -2850,9 +2988,24 @@ void StoreEnter()
 	case TalkID::Tavern:
 		TavernEnter();
 		break;
+	case TalkID::TavernHire:
+		TavernHireEnter();
+		break;
 	case TalkID::Barmaid:
 		BarmaidEnter();
 		break;
+	case TalkID::AwakenRogue:
+	case TalkID::AwakenSorcerer: {
+		const int slot = gbIsMultiplayer ? AwakenSoloPartyDialogSlot() : (ActiveStore == TalkID::AwakenRogue ? 1 : 2);
+		ActiveStore = TalkID::None;
+		for (size_t i = 0; i < SoloPartyCommands.size(); ++i) {
+			if (CurrentTextLine == 8 + 2 * static_cast<int>(i)) {
+				IssueAwakenSoloPartyOrder(slot, SoloPartyCommands[i].order);
+				break;
+			}
+		}
+		break;
+	}
 	case TalkID::None:
 		break;
 	}

@@ -572,13 +572,22 @@ TEST_F(SurvivorsSession, AutomaticMeleePlaysAttackAnimationOverWalk)
 	EXPECT_EQ(hero.getGraphic(), player_graphic::Walk);
 	EXPECT_TRUE(hero.survivorsActionActive);
 	EXPECT_EQ(hero.getDisplayedGraphic(), player_graphic::Attack);
-	EXPECT_EQ(hero.getDisplayedDirection(), GetDirection({ 50, 50 }, { 51, 50 }));
+	// A moving hunter swings along its run instead of turning to the target.
+	EXPECT_EQ(hero.getDisplayedDirection(), Direction::South);
 	EXPECT_EQ(hero.getDisplayedAnimation().numberOfFrames, 16);
 	// A second weapon firing before the release frame keeps the swing going.
 	hero.survivorsActionAnim.currentFrame = 3;
 	StartSurvivorsActionAnimation(hero, player_graphic::Fire, { 50, 49 });
 	EXPECT_EQ(hero.survivorsActionGraphic, player_graphic::Attack);
 	EXPECT_EQ(hero.survivorsActionAnim.currentFrame, 3);
+	// After a swing, a walking hunter shows its run cycle for a while.
+	hero.survivorsActionActive = false;
+	hero.survivorsActionRest = 10;
+	StartSurvivorsActionAnimation(hero, player_graphic::Attack, { 50, 49 });
+	EXPECT_FALSE(hero.survivorsActionActive);
+	hero.survivorsActionRest = 0;
+	StartSurvivorsActionAnimation(hero, player_graphic::Attack, { 50, 49 });
+	EXPECT_TRUE(hero.survivorsActionActive);
 	Players = std::move(previousPlayers);
 	Monsters[0] = std::move(previousMonster);
 	dMonster[51][50] = previousOccupant;

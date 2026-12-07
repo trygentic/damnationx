@@ -576,6 +576,7 @@ SkinnedItemLook ItemLookOf(const Player &player)
 		case ICURS_CLUB: look.mace = 2; break;
 		case ICURS_SPIKED_CLUB: look.mace = 3; break;
 		case ICURS_WAR_HAMMER: look.mace = 4; break;
+		case ICURS_FLAIL: look.mace = 5; break;
 		case ICURS_LONG_STAFF: look.staff = 1; break;
 		case ICURS_COMPOSITE_STAFF: look.staff = 2; break;
 		case ICURS_WAR_STAFF: look.staff = 3; break;
@@ -584,6 +585,7 @@ SkinnedItemLook ItemLookOf(const Player &player)
 		case ICURS_LARGE_AXE: look.axe = 3; break;
 		case ICURS_BROAD_AXE: look.axe = 4; break;
 		case ICURS_GREAT_AXE: look.axe = 5; break;
+		case ICURS_CLEAVER: look.axe = 6; break;
 		default:
 			look.twoHanded = std::max(look.twoHanded, TwoHandedLookOf(item));
 			look.bow = std::max(look.bow, BowLookOf(item));

@@ -40,6 +40,7 @@ enum WorldVertexFlag : uint32_t {
 	kVertexTownArt = 1U << 6,
 	/** Reconstructed Tristram house (walls, roofs): the fallback the host shows when the camera turns off the art's angle. */
 	kVertexTownHouse = 1U << 7,
+	kVertexDungeonGrate = 1U << 16, // retain the iron geometry when the host replaces masonry
 };
 
 constexpr uint32_t PackVertexFlags(uint32_t flags, float albedoScale = 1.0F)

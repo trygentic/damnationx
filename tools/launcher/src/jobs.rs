@@ -734,11 +734,14 @@ fn install_hd(
     Ok(destination.to_path_buf())
 }
 
+/// A child and every process it starts, stopped together: a job object that kills them
+/// when closed on Windows, the child's process group (spawn it with `process_group(0)`)
+/// elsewhere.
 #[cfg(windows)]
-struct ChildGroup(windows_sys::Win32::Foundation::HANDLE);
+pub(crate) struct ChildGroup(windows_sys::Win32::Foundation::HANDLE);
 #[cfg(windows)]
 impl ChildGroup {
-    fn new(child: &Child) -> Result<Self, String> {
+    pub(crate) fn new(child: &Child) -> Result<Self, String> {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::JobObjects::*;
         unsafe {
@@ -762,7 +765,7 @@ impl ChildGroup {
             Ok(group)
         }
     }
-    fn kill(&self) {
+    pub(crate) fn kill(&self) {
         unsafe {
             windows_sys::Win32::System::JobObjects::TerminateJobObject(self.0, 1);
         }
@@ -778,13 +781,13 @@ impl Drop for ChildGroup {
 }
 
 #[cfg(unix)]
-struct ChildGroup(u32);
+pub(crate) struct ChildGroup(u32);
 #[cfg(unix)]
 impl ChildGroup {
-    fn new(child: &Child) -> Result<Self, String> {
+    pub(crate) fn new(child: &Child) -> Result<Self, String> {
         Ok(Self(child.id()))
     }
-    fn kill(&self) {
+    pub(crate) fn kill(&self) {
         let _ = nix::sys::signal::killpg(
             nix::unistd::Pid::from_raw(self.0 as i32),
             nix::sys::signal::Signal::SIGKILL,

@@ -149,6 +149,12 @@ void HdSpritesApplyWorldTransform(const HdWorldTransform &transform);
  * is no HD art for this body (another class, HD sprites off, no clip will ever load) or under infravision.
  */
 bool HdSpritesDrawPlayer(const Surface &out, const Player &player, Point targetBufferPosition, int lightTableIndex);
+/**
+ * While true, HdSpritesDrawPlayer records the local hero as the imposter clip "render3d/warrior/p<id>"
+ * (render3d::kImposterCellSize square, ground pivot kImposterPivotX/Y) whose texture the desktop host renders from the
+ * hero's 3D model (HostSetHdHeroImposter). Default false.
+ */
+void HdSpritesSetHostHeroImposter(bool enabled);
 /** Towner variant of HdSpritesDrawPlayer (towners are drawn full bright). */
 bool HdSpritesDrawTowner(const Surface &out, const Towner &towner, Point targetBufferPosition);
 /** True while this world pass may record HD instances at all (`?hdSprites=1`, presenter ready). */

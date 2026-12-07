@@ -4,6 +4,7 @@
  * Implementation of routines for initializing the environment, disable screen saver, load MPQ.
  */
 #include "init.hpp"
+#include "solo_voice.h"
 
 #include <cstdint>
 #include <string>
@@ -196,6 +197,7 @@ void MainWndProc(const SDL_Event &event)
 #else
 	case SDL_WINDOWEVENT_FOCUS_LOST:
 #endif
+		AwakenVoiceCancel();
 		if (*GetOptions().Gameplay.pauseOnFocusLoss)
 			diablo_focus_pause();
 		break;

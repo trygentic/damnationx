@@ -40,6 +40,10 @@ void RemoveEmptyInventory(Player &player);
 std::expected<void, std::string> LoadGame(bool firstflag);
 void SaveHotkeys(SaveWriter &saveWriter, const Player &player);
 void SaveHeroItems(SaveWriter &saveWriter, Player &player);
+/** The hero's hired companions (solo_party.h), kept in the hero's save archive beside "hero" and "heroitems". */
+void SaveHirelings(SaveWriter &saveWriter);
+/** Restores the hired companions from the hero's save, after the hero. A save without the entry has nobody hired. */
+void LoadHirelings();
 void SaveSurvivorsBuyback(SaveWriter &writer, std::span<const Item> items, std::span<const int> prices);
 bool LoadSurvivorsBuyback(std::optional<SaveReader> archive, std::vector<Item> &items, std::vector<int> &prices);
 void SaveSurvivorsLedgerHeldItem(SaveWriter &writer, const Item &item);

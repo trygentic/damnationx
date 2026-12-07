@@ -126,7 +126,7 @@ bool UiMainMenuDialog(const char *name, _mainmenu_selections *pdwResult, int att
 			// compatibility path until MainMenu owns the cooperative pump.
 			UiPollAndRender();
 #ifdef DEVILUTIONX_LOBBY
-			// A damnationx://join link arrived while the menu was open.
+			// The launcher passed damnationx://join/<gameId>: go to that lobby game.
 			if (!net::lobby::DeepLinkGameId().empty()) {
 				MainMenuResult = MAINMENU_MULTIPLAYER;
 				break;

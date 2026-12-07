@@ -29,6 +29,7 @@ struct HostOptions {
 	std::string heroName;  // --host-hero: start straight into a single player game with this hero
 	std::string heroClass; // --host-class: class of the hero when it has to be created (default warrior)
 	bool continueGame = false; // --host-continue: load the hero's saved game instead of a new dungeon
+	bool resumeLast = false; // --host-resume-last: load the last single-player save if present
 	std::string assetsDir; // --host-assets-dir: the game's own assets (devilutionx.mpq contents)
 	std::string hdDir;     // --host-hd-dir: the HD pack folder (default: found like the game finds it)
 	bool hdDisabled = false; // --host-no-hd: suppress every HD pack discovery path for this run

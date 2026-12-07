@@ -15,6 +15,7 @@
 #include "engine/render/scrollrt.h"
 #include "engine/render/ui_scale.hpp"
 #include "gmenu.h"
+#include "host/host_hooks.hpp"
 #include "inv.h"
 #include "options.h"
 #include "qol/stash.h"
@@ -35,6 +36,12 @@ struct ItemLabel {
 };
 
 std::vector<ItemLabel> labelQueue;
+struct ItemLabelHit {
+	int id;
+	Rectangle bounds;
+	Point tile;
+};
+std::vector<ItemLabelHit> worldLabelHits;
 
 bool highlightKeyPressed = false;
 bool isLabelHighlighted = false;
@@ -96,6 +103,7 @@ bool IsItemLabelHighlighted()
 void ResetItemlabelHighlighted()
 {
 	isLabelHighlighted = false;
+	worldLabelHits.clear();
 }
 
 bool IsHighlightingLabelsEnabled()
@@ -167,9 +175,27 @@ bool IsMouseOverGameArea()
 	return true;
 }
 
+bool SelectWorldItemLabel()
+{
+	if (gmenu_is_active() || PauseMode != 0 || MyPlayerIsDead || IsPlayerInStore()
+		    || !IsMouseOverGameArea() || LastPlayerAction != PlayerActionType::None)
+		return false;
+	for (const ItemLabelHit &label : worldLabelHits) {
+		if (!label.bounds.contains(MousePosition) || !InDungeonBounds(label.tile)
+		    || dItem[label.tile.x][label.tile.y] != label.id + 1)
+			continue;
+		cursPosition = label.tile;
+		pcursitem = static_cast<int8_t>(label.id);
+		return true;
+	}
+	return false;
+}
+
 void DrawItemNameLabels(const Surface &out)
 {
 	const Surface clippedOut = out.subregionY(0, GetUiViewportHeight());
+	const bool world3d = host::DrawsWorld3D();
+	worldLabelHits.clear();
 	isLabelHighlighted = false;
 	if (labelQueue.empty())
 		return;
@@ -211,7 +237,13 @@ void DrawItemNameLabels(const Surface &out)
 	for (const ItemLabel &label : labelQueue) {
 		const Item &item = Items[label.id];
 
-		if (MousePosition.x >= label.pos.x && MousePosition.x < label.pos.x + label.width
+		if (world3d) {
+			const Point start { std::max(0, label.pos.x), std::max(0, label.pos.y) };
+			const Point end { std::min(clippedOut.w(), label.pos.x + label.width),
+				std::min(clippedOut.h(), label.pos.y + labelHeight) };
+			if (end.x > start.x && end.y > start.y)
+				worldLabelHits.push_back({ label.id, { start, { end.x - start.x, end.y - start.y } }, item.position });
+		} else if (MousePosition.x >= label.pos.x && MousePosition.x < label.pos.x + label.width
 		    && MousePosition.y >= label.pos.y && MousePosition.y < label.pos.y + labelHeight) {
 			if (!gmenu_is_active()
 			    && PauseMode == 0

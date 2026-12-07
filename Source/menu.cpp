@@ -40,8 +40,8 @@
 #include "movie.h"
 #include "options.h"
 #include "pfile.h"
-#ifdef DAMNATION_S1_BRIDGE
-#include "s1_bridge.hpp"
+#ifdef DAMNATION_DEBUG_BRIDGE
+#include "debug_bridge.hpp"
 #endif
 #include "storm/storm_net.hpp"
 #include "survivors.h"
@@ -287,9 +287,9 @@ bool mainmenu_select_hero_dialog(GameData *gameData)
 		    &dlgresult,
 		    &gSaveNumber,
 		    &gameData->nDifficulty
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 		    ,
-		    s1_bridge::HeroTick
+		    debug_bridge::HeroTick
 #endif
 		);
 
@@ -346,9 +346,9 @@ void mainmenu_loop()
 		}
 #endif
 		else if (!UiMainMenuDialog(gszProductName, &menu, 30
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 		             ,
-		             s1_bridge::MenuTick
+		             debug_bridge::MenuTick
 #endif
 		             ))
 			app_fatal(_("Unable to display mainmenu"));

@@ -71,9 +71,11 @@ uint32_t CalculateTextSpeed(SfxID nSFX)
 #ifndef NOSOUND
 	uint32_t sfxFrames = GetSFXLength(nSFX);
 #else
-	// Sound is disabled -- estimate length from the number of lines.
-	uint32_t sfxFrames = numLines * 3000;
+	uint32_t sfxFrames = 0;
 #endif
+	// Sound is disabled or not loaded (a headless game) -- estimate length from the number of lines.
+	if (sfxFrames == 0)
+		sfxFrames = numLines * 3000;
 	assert(sfxFrames != 0);
 
 	uint32_t textHeight = LineHeight * numLines;

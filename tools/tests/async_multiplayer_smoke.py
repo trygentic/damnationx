@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two native processes over TCP; optional proxy latency, isolated saves/config.
 
-Build with DAMNATION_S1_BRIDGE=ON and TCP enabled. The S1 bridge binds localhost
+Build with DAMNATION_DEBUG_BRIDGE=ON and TCP enabled. The debug bridge binds localhost
 only. This driver never reads or modifies a user's campaign/save folder.
 """
 import argparse
@@ -35,7 +35,7 @@ class Bridge:
                 if process is not None and process.poll() is not None:
                     raise RuntimeError(f"Native process exited before bridge startup: {process.returncode}")
                 if time.monotonic() >= deadline:
-                    raise TimeoutError(f"S1 bridge did not start on {port}")
+                    raise TimeoutError(f"debug bridge did not start on {port}")
                 time.sleep(0.1)
 
     def command(self, command):

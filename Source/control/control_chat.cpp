@@ -1,3 +1,4 @@
+#include "solo_party.h"
 #include "control_chat.hpp"
 #include "control.hpp"
 #include "control_panel.hpp"
@@ -37,6 +38,10 @@ void ResetChatMessage()
 {
 	if (CheckChatCommand(TalkMessage))
 		return;
+	if (AwakenSoloPartyAvailable()) {
+		SendAwakenSoloPartyChat(TalkMessage);
+		return;
+	}
 
 	uint32_t pmask = 0;
 
@@ -119,6 +124,11 @@ void DrawChatBox(const Surface &out)
 	    });
 	ChatInputState->truncate(len);
 
+	if (AwakenSoloPartyAvailable()) {
+		DrawString(out, "Rogue or Sorcerer + order", { { x, y + 60 }, { 204, 0 } }, { .flags = UiFlags::ColorWhitegold });
+		return;
+	}
+
 	x += 46;
 	int talkBtn = 0;
 	for (size_t i = 0; i < Players.size(); i++) {
@@ -158,6 +168,7 @@ void DrawChatBox(const Surface &out)
 
 bool CheckMuteButton()
 {
+	if (!gbIsMultiplayer) return false;
 	if (!ChatFlag)
 		return false;
 
@@ -183,6 +194,7 @@ bool CheckMuteButton()
 
 void CheckMuteButtonUp()
 {
+	if (!gbIsMultiplayer) return;
 	if (!ChatFlag)
 		return;
 
@@ -292,7 +304,7 @@ void DiabloHotkeyMsg(uint32_t dwMsg)
 	}
 #endif
 
-	if (!IsChatAvailable()) {
+	if (!gbIsMultiplayer) {
 		return;
 	}
 
@@ -308,7 +320,12 @@ void DiabloHotkeyMsg(uint32_t dwMsg)
 
 bool IsChatAvailable()
 {
-	return gbIsMultiplayer;
+	return gbIsMultiplayer || AwakenSoloPartyAvailable();
+}
+
+bool ChatMayBecomeAvailable()
+{
+	return IsChatAvailable() || HirelingsEnabled();
 }
 
 bool HandleTalkTextInputEvent(const SDL_Event &event)

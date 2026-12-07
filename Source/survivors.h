@@ -63,7 +63,9 @@ constexpr unsigned SurvivorsSpawnBatch(unsigned wave)
 }
 constexpr unsigned SurvivorsExperienceForLevel(unsigned level)
 {
-	return 8 + std::min(level, 1000U) * 4;
+	// Grows faster than weapon damage: a full run ends around level 70, not 100.
+	const unsigned clamped = std::min(level, 1000U);
+	return 8 + clamped * 5 + clamped * clamped / 16;
 }
 constexpr unsigned SurvivorsDamageForLevel(unsigned level)
 {
@@ -190,7 +192,7 @@ bool SkipSurvivorsUpgrade();
 void SetSurvivorsMode(bool enabled);
 void SetSurvivorsCampShop(bool enabled);
 bool IsSurvivorsCampShop();
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 /** Isolated headless QA only: shorten the wait for the first boss gate. */
 bool SurvivorsQaAdvanceBossGate();
 /** Isolated headless QA only: start an encircle event on the next tick. */

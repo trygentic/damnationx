@@ -1,12 +1,16 @@
+	// Survivors levels come only from soul experience (one level, one source of stat points).
 /**
  * @file player.cpp
  *
  * Implementation of player functionality, leveling, actions, creation, loading, etc.
  */
+#include <cstring>
+#include <cstdlib>
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <unordered_map>
 
 #ifdef USE_SDL3
 #include <SDL3/SDL_events.h>
@@ -15,6 +19,11 @@
 #include <SDL.h>
 #endif
 
+#include "plrmsg.h"
+#include "hireling_rules.hpp"
+#include "solo_party.h"
+#include "solo_party_steps.hpp"
+#include "solo_party_tactics.hpp"
 #include "control/control.hpp"
 #include "controls/control_mode.hpp"
 #include "controls/plrctrls.h"
@@ -29,6 +38,13 @@
 #include "engine/load_file.hpp"
 #include "engine/points_in_rectangle_range.hpp"
 #include "engine/random.hpp"
+#include "engine/palette.h"
+#include "engine/render/primitive_render.hpp"
+#include "engine/render/scrollrt.h"
+#include "engine/render/text_render.hpp"
+#include "engine/render/ui_scale.hpp"
+#include "fpv/fpv.hpp"
+#include "host/host_hooks.hpp"
 #include "engine/render/clx_render.hpp"
 #include "engine/trn.hpp"
 #include "engine/world_tile.hpp"
@@ -49,11 +65,15 @@
 #include "objects.h"
 #include "options.h"
 #include "player.h"
+#include "dvlnet/async_hirelings.h"
 #include "dvlnet/async_runtime.h"
 #include "survivors.h"
+#include "awaken_bridge.hpp"
 #include "portal.h"
 #include "qol/autopickup.h"
+#include "panels/quest_log.hpp"
 #include "qol/stash.h"
+#include "qol/visual_store.h"
 #include "spells.h"
 #include "stores.h"
 #include "towners.h"
@@ -61,6 +81,7 @@
 #include "utils/is_of.hpp"
 #include "utils/language.h"
 #include "utils/log.hpp"
+#include "utils/parse_int.hpp"
 #include "utils/str_cat.hpp"
 #include "utils/utf8.hpp"
 
@@ -740,7 +761,12 @@ bool PlrHitMonst(Player &player, Monster &monster, bool adjacentDamage = false)
 	if (adjacentDamage)
 		dam >>= 2;
 
-	if (AsyncNetOwnsPlayer(player)) {
+#ifdef DAMNATION_DEBUG_BRIDGE
+	const int lifeBefore = monster.hitPoints;
+	const auto tally = [&] { TallyAwakenSoloPartyHit(player, lifeBefore - std::max(monster.hitPoints, 0), lifeBefore > 0 && monster.hasNoLife()); };
+#endif
+	// A single-player companion's blow lands here, as its arrows and spells do (MonsterMHit).
+	if (AsyncNetOwnsPlayer(player) || IsAwakenSoloCompanion(player)) {
 		if (HasAnyOf(player.pDamAcFlags, ItemSpecialEffectHf::Peril)) {
 			dam2 += player._pIGetHit << 6;
 			if (dam2 >= 0) {
@@ -755,6 +781,9 @@ bool PlrHitMonst(Player &player, Monster &monster, bool adjacentDamage = false)
 #endif
 		ApplyMonsterDamage(DamageType::Physical, monster, dam);
 	}
+#ifdef DAMNATION_DEBUG_BRIDGE
+	tally();
+#endif
 
 	int skdam = 0;
 	if (HasAnyOf(player._pIFlags, ItemSpecialEffect::RandomStealLife)) {
@@ -971,6 +1000,8 @@ bool DoAttack(Player &player)
 	return false;
 }
 
+void CountAwakenSoloRelease(const Player &player);
+
 bool DoRangeAttack(Player &player)
 {
 	int arrows = 0;
@@ -1009,7 +1040,7 @@ bool DoRangeAttack(Player &player)
 			mistype = MissileID::SpectralArrow;
 		}
 
-		AddMissile(
+		if (AddMissile(
 		    player.position.tile,
 		    player.position.temp + Displacement { xoff, yoff },
 		    player._pdir,
@@ -1017,7 +1048,8 @@ bool DoRangeAttack(Player &player)
 		    TARGET_MONSTERS,
 		    player,
 		    dmg,
-		    0);
+		    0) != nullptr)
+			CountAwakenSoloRelease(player);
 
 		if (arrow == 0 && mistype != MissileID::SpectralArrow) {
 			PlaySfxLoc(arrows != 1 ? SfxID::ShootBow2 : SfxID::ShootBow, player.position.tile);
@@ -1126,12 +1158,14 @@ void DamageArmor(Player &player)
 bool DoSpell(Player &player)
 {
 	if (player.AnimInfo.currentFrame == player._pSFNum) {
+		const auto manaBefore = player._pMana;
 		CastSpell(
 		    player,
 		    player.executedSpell.spellId,
 		    player.position.tile,
 		    player.position.temp,
 		    player.executedSpell.spellLevel);
+		if (player._pMana < manaBefore) CountAwakenSoloRelease(player);
 
 		if (IsAnyOf(player.executedSpell.spellType, SpellType::Scroll, SpellType::Charges)) {
 			EnsureValidReadiedSpell(player);
@@ -1680,6 +1714,11 @@ bool BeginSurvivorsActionAnimation(Player &player, player_graphic graphic, Direc
 {
 	if (player.hasNoLife() || (player._pmode != PM_STAND && !player.isWalking()))
 		return false;
+	// A hunter who keeps attacking while moving alternates: one swing, then a
+	// stretch of plain running. The hit itself still resolves; only the
+	// overlay is skipped.
+	if (player.isWalking() && player.survivorsActionRest != 0)
+		return false;
 	// Rapid weapons share one overlay: let the previous action reach its
 	// release frame before another restarts it, so swings do not stutter.
 	const int8_t actionFrame = graphic == player_graphic::Attack ? player._pAFNum : player._pSFNum;
@@ -1704,7 +1743,8 @@ bool BeginSurvivorsActionAnimation(Player &player, player_graphic graphic, Direc
 
 void StartSurvivorsActionAnimation(Player &player, player_graphic graphic, Point target)
 {
-	const Direction direction = target == player.position.tile ? player.getSpriteDirection() : GetDirection(player.position.tile, target);
+	// Attacks never turn a moving hunter: the swing plays along the run.
+	const Direction direction = player.isWalking() || target == player.position.tile ? player.getSpriteDirection() : GetDirection(player.position.tile, target);
 	BeginSurvivorsActionAnimation(player, graphic, direction, false);
 }
 
@@ -2732,11 +2772,16 @@ void NextPlrLevel(Player &player)
 	CalcPlrInv(player, true);
 	PlaySFX(SfxID::ItemArmor);
 	PlaySFX(SfxID::ItemSign);
+
+	if (&player == MyPlayer)
+		HirelingsFollowOwnerLevel(player);
+	AsyncNetHirelingOwnerLevelled(player);
 }
 
 void Player::_addExperience(uint32_t experience, int levelDelta)
 {
-	if (!AsyncNetOwnsPlayer(*this) || hasNoLife())
+	// Survivors levels come only from souls: one level number, one source of stat points.
+	if (!AsyncNetOwnsPlayer(*this) || hasNoLife() || IsSurvivorsMode())
 		return;
 
 	if (isMaxCharacterLevel()) {
@@ -2775,6 +2820,11 @@ void Player::_addExperience(uint32_t experience, int levelDelta)
 
 void AddPlrMonstExper(int lvl, unsigned exp, char pmask)
 {
+	// A single-player hero's companions fight for the hero: their hits count as the hero's, so they never take a share.
+	if (!gbIsMultiplayer && pmask != 0)
+		pmask = static_cast<char>(1 << MyPlayerId);
+	// So do a multiplayer hireling's, for its owner (async_hirelings.h).
+	pmask = static_cast<char>(AsyncNetHirelingCredit(static_cast<uint8_t>(pmask)));
 	unsigned totplrs = 0;
 	for (size_t i = 0; i < Players.size(); i++) {
 		if (((1 << i) & pmask) != 0) {
@@ -3016,12 +3066,14 @@ StartPlayerKill(Player &player, DeathReason deathReason)
 		return;
 	}
 
-	if (AsyncNetOwnsPlayer(player)) {
+	// A multiplayer hireling has no client to tell, and it drops nothing: it is re-armed in town (async_hirelings.h).
+	const bool hireling = AsyncNetIsHostActor(player);
+	if (AsyncNetOwnsPlayer(player) && !hireling) {
 		NetSendCmdParam1(true, CMD_PLRDEAD, static_cast<uint16_t>(deathReason));
 		gamemenu_off();
 	}
 
-	const bool dropGold = !gbIsMultiplayer || !(player.isOnLevel(16) || player.isOnArenaLevel());
+	const bool dropGold = !hireling && (!gbIsMultiplayer || !(player.isOnLevel(16) || player.isOnArenaLevel()));
 	const bool dropItems = dropGold && deathReason == DeathReason::MonsterOrTrap;
 	const bool dropEar = dropGold && deathReason == DeathReason::Player;
 
@@ -3394,8 +3446,15 @@ void AsyncNetAdvancePredictedPlayer(Player &player)
 		player.AnimInfo.processAnimation();
 }
 
+#include "solo_party.inc"
+#include "hirelings.inc"
+
 void ProcessPlayers()
 {
+	if (!gbIsMultiplayer && Players.size() == 3) {
+		for (int i = 1; i < 3; ++i)
+			DrivePartyActor(Players[i], PartyIntents[i - 1]);
+	}
 	assert(MyPlayer != nullptr);
 	for (auto &cooldown : SurvivorsManualCooldown) {
 		if (!IsSurvivorsMode()) cooldown = 0;
@@ -3504,11 +3563,17 @@ void ProcessPlayers()
 			if (isRunning && player.isWalking() && !player.AnimInfo.isLastFrame())
 				player.AnimInfo.processAnimation();
 			// Native modes (hit, block, death, level change) take over the sprite.
+			if (player.survivorsActionRest != 0)
+				--player.survivorsActionRest;
 			if (player.survivorsActionActive) {
-				if ((player._pmode != PM_STAND && !player.isWalking()) || player.survivorsActionAnim.isLastFrame())
+				if ((player._pmode != PM_STAND && !player.isWalking()) || player.survivorsActionAnim.isLastFrame()) {
 					player.survivorsActionActive = false;
-				else
+					// Rest for as long as the swing took (one walk cycle at least).
+					if (player.isWalking())
+						player.survivorsActionRest = static_cast<uint8_t>(std::clamp(player.survivorsActionAnim.numberOfFrames * player.survivorsActionAnim.ticksPerFrame, 8, 40));
+				} else {
 					player.survivorsActionAnim.processAnimation();
+				}
 			}
 		}
 	}

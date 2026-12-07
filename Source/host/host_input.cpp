@@ -6,6 +6,7 @@
  * ApplyPickToCursor instead of picking in screen space). Runs on the host thread while the game thread is parked.
  */
 #include "host/host_internal.hpp"
+#include "solo_voice.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -51,6 +52,7 @@ struct PickState {
 
 PickState Pick;
 bool NoWorldPick = false;
+bool VoiceFocused = false;
 
 /**
  * Input events for the game's own event loop (controls/input.h PollEvent takes them before SDL's queue). They never go
@@ -429,6 +431,10 @@ void ApplyInput(const HostInputFrame &input)
 	Pick.tileY = input.hoverTileY;
 	Pick.entityId = input.hoverEntityId;
 	NoWorldPick = HostApiVersionInUse() >= 4 && (input.inputFlags & kInputNoWorldPick) != 0;
+	const bool voiceFocused = HostApiVersionInUse() >= 4 && (input.inputFlags & kInputVoiceFocused) != 0;
+	if (VoiceFocused && !voiceFocused)
+		AwakenVoiceCancel();
+	VoiceFocused = voiceFocused;
 	const uint32_t primary = static_cast<uint32_t>(HostButton::Primary);
 	if ((input.buttonsDown & primary) == 0 || (input.buttonsPressed & primary) != 0
 	    || input.pointerX != LastPointerX || input.pointerY != LastPointerY || NoWorldPick)
@@ -478,7 +484,7 @@ void ApplyInput(const HostInputFrame &input)
 		// Without a 3D pick the game picks from the pointer: move it there first, as the motion event queued above
 		// will, so a click that comes with its own pointer position (a 2D host aiming at an entity) acts on what lies
 		// under that position, not under last frame's pointer.
-		if (!hostPick)
+		if (!hostPick || DrawsWorld3D())
 			SetMousePositionFromScreen({ input.pointerX, input.pointerY });
 		CheckCursMove();
 		if (Trace && input.buttonsPressed != 0)
@@ -489,6 +495,8 @@ void ApplyInput(const HostInputFrame &input)
 
 void ReleaseInput()
 {
+	VoiceFocused = false;
+	AwakenVoiceCancel();
 	fpv::SetHostViewControl({});
 	ReleaseGamepad();
 	Pick = {};
@@ -504,6 +512,21 @@ void ReleaseInput()
 }
 
 // ---- hooks (game thread, CheckCursMove) ----
+
+bool VoiceHasFocus()
+{
+	return VoiceFocused;
+}
+
+bool VoicePointerTile(Point &tile)
+{
+	if (!IsActive() || !DrawsWorld3D())
+		return false;
+	tile = Pick.valid && !NoWorldPick && InDungeonBounds({ Pick.tileX, Pick.tileY })
+	    ? Point { Pick.tileX, Pick.tileY }
+	    : Point { -1, -1 };
+	return true;
+}
 
 bool PickedTile(Point &tile)
 {
@@ -599,8 +622,12 @@ bool ApplyPickToCursor()
 	case HostEntityKind::Item: {
 		if (index >= MAXITEMS)
 			return false;
+		const Point tile = Items[index].position;
+		if (!InDungeonBounds(tile) || dItem[tile.x][tile.y] != static_cast<int>(index + 1)
+		    || (leveltype != DTYPE_TOWN && !IsTileLit(tile)))
+			return false;
 		pcursitem = static_cast<int8_t>(index);
-		cursPosition = Items[index].position;
+		cursPosition = tile;
 		return true;
 	}
 	case HostEntityKind::Object: {

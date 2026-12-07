@@ -19,7 +19,7 @@ These figures are from one macOS machine and offscreen scripted runs. They demon
 
 ## Default GPU crowd (November 2, 2026)
 
-Scenario: offscreen 2560×1440, raster, `--render-mode 3d --profile`, a Survivors bot Warrior (`--bot-survivors --bot-solo`, core built with `DAMNATION_S1_BRIDGE=ON`) standing still with `DAMNATIONX_HOST_GOD=1` and a script that claims each level-up gift, so the swarm closes around the hero. Same machine, same assets, baseline = the parent commit.
+Scenario: offscreen 2560×1440, raster, `--render-mode 3d --profile`, a Survivors bot Warrior (`--bot-survivors --bot-solo`, core built with `DAMNATION_DEBUG_BRIDGE=ON`) standing still with `DAMNATIONX_HOST_GOD=1` and a script that claims each level-up gift, so the swarm closes around the hero. Same machine, same assets, baseline = the parent commit.
 
 | Measurement | Baseline | GPU crowd default |
 | --- | ---: | ---: |

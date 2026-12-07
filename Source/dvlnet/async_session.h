@@ -11,7 +11,7 @@
 
 namespace devilution::net::async {
 
-inline constexpr uint8_t ProtocolVersion = 5;
+inline constexpr uint8_t ProtocolVersion = 6;
 inline constexpr uint8_t GameProtocolTag = 0xA7;
 inline constexpr size_t MaxPeers = 4;
 inline constexpr size_t MaxCommandBytes = 384;

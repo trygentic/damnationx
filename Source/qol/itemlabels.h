@@ -20,6 +20,7 @@ bool ShouldShowItemLabel(int id);
 void AddItemToLabelQueue(int id, Point position);
 /** First-person view: queues a label whose bottom centre is at a UI-space point (already projected). */
 void AddItemToLabelQueueAt(int id, Point uiAnchor);
+bool SelectWorldItemLabel();
 void DrawItemNameLabels(const Surface &out);
 
 } // namespace devilution

@@ -367,7 +367,7 @@ bool StartGameThread(int argc, char **argv)
 	Abandoned = false;
 	PresentedOnce = false;
 	CurrentTurn = Turn::Host;
-	AutoStartPending = !Options.heroName.empty();
+	AutoStartPending = Options.resumeLast || !Options.heroName.empty();
 	AutoStartTaken = false;
 	if (!CreateGameThread()) {
 		LogError("HostInit: cannot create the game thread");
@@ -698,6 +698,20 @@ bool SelectAutoStartHero(GameData *gameData)
 	if (!AutoStartPending || gbIsMultiplayer)
 		return false;
 	AutoStartPending = false; // later games go through the hero selection dialog
+
+	if (Options.resumeLast) {
+		const uint32_t slot = gbIsHellfire ? *GetOptions().Hellfire.lastSinglePlayerHero : *GetOptions().Diablo.lastSinglePlayerHero;
+		if (!pfile_has_saved_game(slot)) {
+			LogInfo("--host-resume-last: no saved game for slot {}; opening character selection", slot);
+			return false;
+		}
+		gSaveNumber = slot;
+		gbLoadGame = true;
+		if (gameData != nullptr)
+			gameData->nDifficulty = DIFF_NORMAL;
+		LogInfo("--host-resume-last: loading single-player save slot {}", slot);
+		return true;
+	}
 
 	FoundHero = false;
 	pfile_ui_set_hero_infos(FindAutoStartHero);

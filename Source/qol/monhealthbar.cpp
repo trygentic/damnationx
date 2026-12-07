@@ -16,6 +16,7 @@
 #include "engine/render/ui_scale.hpp"
 #include "game_mode.hpp"
 #include "options.h"
+#include "solo_party.h"
 #include "utils/language.h"
 #include "utils/str_cat.hpp"
 
@@ -173,7 +174,8 @@ void DrawMonsterHealthBar(const Surface &out)
 		}
 	}
 
-	if (Players.size() > 1) {
+	// The campaign always has the party slots; their tags show once someone is hired.
+	if (gbIsMultiplayer || AwakenSoloPartyAvailable()) {
 		int tagOffset = 5;
 		for (size_t i = 0; i < Players.size(); i++) {
 			if (((1U << i) & monster.whoHit) != 0) {

@@ -16,6 +16,30 @@
   <h2>How players connect</h2>
   <p>Browser games use WebRTC by default. The lobby forwards connection setup messages and uses a STUN server to find a direct path. Other players may learn your public network address through that process, and the STUN provider receives the address used to contact it. Game traffic then travels directly between players. The lobby does not record gameplay, chat, or a player action log.</p>
   <p>Hosts can choose the WebSocket relay instead. In that mode, game traffic passes through the lobby service, which forwards packets without storing their contents. Peers do not receive one another's network addresses from the relay. The service does not currently offer a TURN fallback for WebRTC connections that cannot connect directly.</p>
-  <p>For questions or deletion requests about lobby records, contact the operator of the DamnationX server you used. Removing local saves and settings is done through your device or browser storage controls.</p>
+  <h2>Usage statistics (optional)</h2>
+  <p>The first time you start the game, it asks whether to share anonymous usage statistics. They stay off unless you say yes, and you can switch them on or off at any time in Settings &gt; Network &gt; Share Usage Statistics. While they are off, the game records nothing for them and makes no statistics requests.</p>
+  <p>While they are on, the game sends small batches to the lobby service, about once a minute during play and once at start and exit. A batch contains:</p>
+  <ul>
+    <li>a random install ID made on your device, not linked to an account, hero or hardware;</li>
+    <li>the game version, the code base it is built on, and the platform (Windows, macOS, Linux, browser and so on);</li>
+    <li>that the batch is sent because you said yes (<code>consent</code>);</li>
+    <li>when the game starts, when each play session starts and ends, and a once-a-minute heartbeat during play;</li>
+    <li>the game mode (campaign or Survivors) and whether the game is cooperative;</li>
+    <li>whether the Awaken AI companion is on, and when it is switched on or off;</li>
+    <li>your graphics, when each play session starts and again when any of it changes during play (a change is sent once it has held for 5 seconds). Field names are in brackets:
+      <ul>
+        <li>whether the game runs as the classic game or in the 3D host (<code>runtime</code>), and the renderer: classic 2D, HD 2D or 3D (<code>renderer</code>);</li>
+        <li>whether HD graphics are on (<code>hdGraphics</code>), and whether the 3D Warrior, Rogue and Sorcerer models are in use (<code>warrior3d</code>, <code>rogue3d</code>, <code>sorcerer3d</code>);</li>
+        <li>whether an HD pack is in use (<code>hdPack</code>) and the version its 3D manifest names, if any (<code>hdPackVersion</code>);</li>
+        <li>which art imported from your own Diablo II: Resurrected is in use: environment, interface, town portal and character models (<code>d2rEnvironment</code>, <code>d2rUi</code>, <code>d2rPortal</code>, <code>d2rModels</code>), and its sound pack: off, classic or remastered (<code>d2rSounds</code>);</li>
+        <li>the window size (<code>windowWidth</code>, <code>windowHeight</code>), the size it is drawn at in pixels (<code>drawableWidth</code>, <code>drawableHeight</code>), the display's resolution and refresh rate (<code>displayWidth</code>, <code>displayHeight</code>, <code>refreshHz</code>), and whether the game is fullscreen (<code>fullscreen</code>);</li>
+        <li>the frame limit (<code>frameLimit</code>), upscaling (<code>upscale</code>), 3D render scale (<code>renderScale</code>), integer scaling (<code>integerScaling</code>), fit to screen (<code>fitToScreen</code>) and ray tracing (<code>rayTracing</code>) settings, each one of a fixed set of values;</li>
+        <li>the graphics API (<code>gpuApi</code>), the GPU's maker (<code>gpuVendor</code>), and the GPU's name and driver version as the driver reports them (<code>gpuName</code>, <code>gpuDriver</code>), at most 64 letters, digits, spaces and <code>._()+/-</code> each.</li>
+      </ul>
+    </li>
+  </ul>
+  <p>Statistics contain no hero or player names, chat, text you type or gameplay recordings. The lobby uses your network address in memory to limit request rates and does not store it with statistics. We use statistics to find and fix bugs. They are deleted after 400 days.</p>
+  <p>Switching statistics off stops further sending. To delete what was already sent, email <a href="mailto:privacy@trygentic.ai">privacy@trygentic.ai</a> with the <code>Usage Install Id</code> from the Network section of your settings file (<code>diablo.ini</code>). We delete every statistic with that ID. Deleting that file, or your browser's site data, makes a new ID. If you play through a lobby server someone else runs, ask its operator instead.</p>
+  <p>For deletion requests about lobby records, email <a href="mailto:privacy@trygentic.ai">privacy@trygentic.ai</a>. For questions, email that address or ask in the <a href="https://discord.gg/trygentic">Discord</a>. Removing local saves and settings is done through your device or browser storage controls.</p>
 </body>
 </html>

@@ -1,6 +1,7 @@
 #include "survivors_arsenal.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <format>
 #include <string_view>
@@ -136,7 +137,7 @@ std::vector<Monster *> FindTargets(bool undeadOnly)
 		Monster &monster = Monsters[ActiveMonsters[i]];
 		if (!ValidTarget(monster) || (undeadOnly && monster.data().monsterClass != MonsterClass::Undead && monster.type().type != MT_DIABLO))
 			continue;
-		if (source.WalkingDistance(monster.position.tile) > 14 || !LineClearMissile(source, monster.position.tile))
+		if (source.WalkingDistance(monster.position.tile) > SurvivorsArsenalRangeTiles || !LineClearMissile(source, monster.position.tile))
 			continue;
 		targets.push_back(&monster);
 	}
@@ -161,8 +162,12 @@ Missile *Projectile(MissileID type, Point source, Point target, int damage, unsi
 		return nullptr;
 	ReclaimSurvivorsArsenalProjectiles(ActiveArsenal().player->getId());
 	Missile *missile = AddMissile(source, target, GetDirection(source, target), type, TARGET_MONSTERS, *ActiveArsenal().player, damage, std::min(rank, 5U));
-	if (missile != nullptr)
+	if (missile != nullptr) {
 		missile->_midam = damage;
+		const auto &v = missile->position.velocity;
+		const auto speed = static_cast<long long>(std::hypot(static_cast<double>(v.deltaX), static_cast<double>(v.deltaY)));
+		missile->duration = std::min(missile->duration, SurvivorsProjectileRangeTicks(speed));
+	}
 	return missile;
 }
 

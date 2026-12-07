@@ -366,7 +366,7 @@ void DrawPanelBox(const Surface &out, SDL_Rect srcRect, Point targetPosition)
 std::expected<void, std::string> InitMainPanel()
 {
 	if (!HeadlessMode) {
-		BottomBuffer.emplace(GetMainPanel().size.width, (GetMainPanel().size.height + PanelPaddingHeight) * (IsChatAvailable() ? 2 : 1));
+		BottomBuffer.emplace(GetMainPanel().size.width, (GetMainPanel().size.height + PanelPaddingHeight) * (ChatMayBecomeAvailable() ? 2 : 1));
 		pManaBuff.emplace(88, 88);
 		pLifeBuff.emplace(88, 88);
 
@@ -386,7 +386,7 @@ std::expected<void, std::string> InitMainPanel()
 	}
 	ChatFlag = false;
 	ChatInputState = std::nullopt;
-	if (IsChatAvailable()) {
+	if (ChatMayBecomeAvailable()) {
 		if (!HeadlessMode) {
 			{
 				ASSIGN_OR_RETURN(const OwnedClxSpriteList sprite, LoadCelWithStatus("ctrlpan\\talkpanl", GetMainPanel().size.width));

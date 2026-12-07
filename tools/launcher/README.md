@@ -11,7 +11,15 @@ beside the executable when importer recipes are included.
 
 1. Select the game executable under Launch options using Browse when needed. Discovery
    tries a neighboring `damnationx_host` (`damnationx_host.exe` on Windows), then
-   legacy `devilutionx`. The chosen path is remembered. The native host's renderer
+   legacy `devilutionx`. The chosen path is remembered, except that a launcher started
+   from a different release folder (a new release, or a new Unrest launcher install) uses
+   the game and importer beside it instead of ones remembered from the old folder.
+   `--join GAME_ID` (64 lowercase hex digits, a public lobby game) opens the launcher
+   ready to join that game: the next Play passes `damnationx://join/GAME_ID` to the game.
+   Resume Save is off while a join is pending, and a start that fails keeps the join.
+   The Unrest launcher uses it for its DamnationX lobby and for join links
+   (`unrest://join/damnationx/GAME_ID`). Neither the launcher nor the game registers a
+   URL scheme with the system; Unrest owns join links. The native host's renderer
    choices include 3D game (Toxoid) and Classic game; the legacy executable uses its own
    argument adapter.
    The 3D renderer is labeled **3D Resurrect Update**. Optional raytracing remains
@@ -20,6 +28,59 @@ beside the executable when importer recipes are included.
    readiness is separate from optional HD and D2R art readiness.
 3. Choose the art setup you need below, then use Play. Readiness and worker errors
    are shown in the launcher so a missing conversion can be repaired there.
+
+With the matching Toxoid host, **Resume Save** goes straight to the last
+single-player character's saved game. If that slot has no saved game, it opens
+the character list. **Play** opens the usual main menu.
+
+### Companions
+
+In a single-player campaign game, talk to Ogden at the tavern and choose **Hire a
+companion**: a Warrior, a Rogue or a Sorcerer, at most two, at your level, for gold
+that rises with your level. They level with you, keep their gear and come along
+between levels and saves; one that falls waits for you in town. For Survivors,
+select **3D game (Toxoid)** in **Launch options** and turn on **Bring companions to
+Survivors**: a Rogue and a Sorcerer join every single-player hunt.
+
+Hold Ctrl and click a monster to attack it, click the ground to move there and
+hold that spot, or click your hero to have them guard you. Ctrl+right-click calls
+them back to follow you. Orders go to the first companion until you Ctrl+click
+the other, and back again. A ring marks each order where it was given, and the
+top-left panel shows each companion's current order. Without Ctrl, clicks work
+as usual.
+
+**Companion AI** sets who plays them. **Awaken**, the default, lets Awaken decide
+how they carry out your orders once it connects. Until then, whenever it stops, and
+when Awaken is not installed, the built-in AI plays them. **Built-in** is the game's
+own AI alone. The panel's **AI:**
+line shows which one is playing.
+
+Awaken installed through the Unrest launcher includes the companion programs. When
+the Unrest launcher starts DamnationX, it passes the installed pilot's path in
+`DX_AWAKEN_PILOT`, and with Companion AI set to Awaken this launcher runs
+`awaken-dx-hireling --game` beside the game (with no console window on Windows).
+The pilot's output goes to `awaken-pilot.log`, beside `game.log` in the launcher's
+per-user folder. If the pilot exits while the game runs, it is started again a few
+seconds later; it stops when the game exits or this launcher quits. Without `DX_AWAKEN_PILOT`, the game still
+opens its companion bridge, and a pilot started by hand can attach (see
+`awaken/docs/damnationx-companion.md` in the monorepo).
+
+### Companion voice
+
+With a voice-enabled `damnationx_host`, open **Launch options**, select **3D game
+(Toxoid)**, and turn on **Enable companion voice (F4)**. Choose a recording device
+from **Microphone**, then press Play. The launcher saves the choice. **System
+default** follows the operating system's default recording device.
+
+Use **Refresh microphones** after reconnecting a device. The game requires the
+saved microphone name to identify exactly one connected input. If a saved
+device disappears or the name becomes ambiguous, voice capture stops at an
+error and you can choose another microphone.
+
+In **Single Player**, hold F4 to speak. For “Rogue, attack here,” release the key
+while pointing at the intended spot in the dungeon. The game uses the Toxoid
+world pick from that input frame. Whisper runs locally with the packaged English
+model.
 
 ### HD packs
 
@@ -128,6 +189,12 @@ game executable; `launcher [path/to/game]` is also accepted. `--help` prints usa
 `--page library`, `--page options`, and `--page sounds` select the initial native
 page, including for recording the actual launcher without UI automation.
 
+The game inherits this launcher's environment; only the `DX_*` companion
+variables are set or removed. When the Unrest launcher starts DamnationX after the
+player accepted its Terms of Service, `UNREST_TERMS_ACCEPTED` and
+`UNREST_USAGE_INSTALL_ID` reach the game unchanged, and the game sends usage
+statistics under those terms (`docs/privacy.md`).
+
 Managed HD and D2R output locations follow the platform:
 
 | Platform | HD pack | D2R cache parent |
@@ -141,6 +208,45 @@ unset. Existing external packs/caches can be selected without moving them.
 The importer recognizes `D2R_GAME_DIR`, `D2R_IMPORT_CACHE` and `D2RTOOL`; the
 launcher passes the selected install, private work cache and optional helper to its
 worker environment.
+
+### Starting from the Unrest launcher
+
+Players start DamnationX from the Unrest launcher, so that Unrest counts them. Two build
+switches, off by default, turn this on together:
+
+- the launcher's Cargo feature `require-unrest`
+  (`cargo build --release --features require-unrest`);
+- the game's CMake option `-DDAMNATION_REQUIRE_UNREST=ON` (the core that
+  `damnationx_host` links, or the classic `devilutionx`).
+
+The release scripts (`tools/release-tools/build-host-macos.sh`, `build-host-windows.ps1`
+and `build-host-linux.sh`) turn both on; local builds leave them off. Turn them on or off
+together: a launcher alone leaves the game startable directly, and a game alone refuses
+every Play from a launcher without the feature, which passes no token. Each release
+script sets both from one variable at its top, `require_unrest=ON` (`$RequireUnrest = "ON"`
+on Windows), and passes the CMake option explicitly every time, because CI restores
+CMake build folders and CMake remembers the option. **To roll back, set that variable to
+`OFF` in all three scripts.** A Linux package-only run refuses binaries built with the
+other setting. In a local build folder, switching back needs `-DDAMNATION_REQUIRE_UNREST=OFF`.
+
+Unrest starts the launcher with `--unrest-launch=FILE`. The file holds
+`{"v":1,"productId":"damnationx","nonce":"<32 lowercase hex>","createdAtMs":<unix ms>}`
+and counts only if it exists, is at most 64 KiB of UTF-8, parses, `v` is 1, `productId`
+is `damnationx`, `nonce` is 32 lowercase hex digits and it is 0 to 120 seconds old (5 seconds of clock skew allowed). The launcher then deletes it.
+Play writes a fresh token in the same format to the temporary folder and passes it to
+the game as `--unrest-launch=FILE`; the game checks it by the same rule before it opens
+a window, and deletes it. Players can stay in the launcher as long as they like before
+pressing Play. The token expires so that a desktop shortcut cannot skip Unrest; it keeps
+player counts honest and is not copy protection.
+
+Without a valid token, a build that requires Unrest says that DamnationX now starts
+from the Unrest launcher and asks the player to install or update Unrest, offers a **Download Unrest** button
+(`https://www.unrest.ai/download`) and quits. Debug builds, the browser and Android
+builds, `--help`, headless and `--bot-*` runs, the launcher's unattended
+`--import-d2r-sounds` and the game's tool commands never require it. Builds without the
+switches accept `--unrest-launch` and delete a valid token, but require nothing and pass
+no token on. `--help` prints `unrest-contract launch-token-v1` in every launcher that
+takes the argument; older launchers exit on it as an unknown option.
 
 ## Build the launcher
 

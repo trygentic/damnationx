@@ -1,3 +1,5 @@
+#include "solo_party.h"
+#include "solo_voice.h"
 #include "dvlnet/async_runtime.h"
 /**
  * @file diablo.cpp
@@ -50,9 +52,10 @@
 #include "controls/plrctrls.h"
 #include "controls/remap_keyboard.h"
 #include "diablo.h"
-#ifdef DAMNATION_S1_BRIDGE
-#include "s1_bridge.hpp"
-#include "s1_headless.hpp"
+#include "awaken_bridge.hpp"
+#ifdef DAMNATION_DEBUG_BRIDGE
+#include "debug_bridge.hpp"
+#include "debug_headless.hpp"
 #endif
 #include "diablo_msg.hpp"
 #include "discord/discord.h"
@@ -117,6 +120,7 @@
 #include "panels/spell_list.hpp"
 #include "pfile.h"
 #include "survivors.h"
+#include "usage_metrics.h"
 #include "plrmsg.h"
 #include "qol/chatlog.h"
 #include "qol/floatingnumbers.h"
@@ -134,6 +138,7 @@
 #include "tables/playerdat.hpp"
 #include "towners.h"
 #include "track.h"
+#include "unrest_required.hpp"
 #include "utils/console.h"
 #include "utils/display.h"
 #include "utils/file_util.h"
@@ -147,6 +152,7 @@
 #include "utils/sdl_thread.h"
 #include "utils/status_macros.hpp"
 #include "utils/str_cat.hpp"
+#include "utils/unrest_launch.hpp"
 #include "utils/utf8.hpp"
 
 #ifndef USE_SDL1
@@ -296,8 +302,8 @@ bool ProcessInput()
 {
 	ProcessSurvivorsPlaytestInput();
 	if (CompanionHeadless()) return PauseMode != 2; // Bridge commands drive headless clients; no empty-device movement cancellation.
-#ifdef DAMNATION_S1_BRIDGE
-	if (s1_headless::Rendered()) return PauseMode != 2;
+#ifdef DAMNATION_DEBUG_BRIDGE
+	if (debug_headless::Rendered()) return PauseMode != 2;
 #endif
 	if (PauseMode == 2) {
 		return false;
@@ -334,6 +340,11 @@ void LeftMouseCmd(bool bShift)
 	bool bNear;
 
 	assert(!GetMainPanel().contains(MousePosition));
+
+	if (!bShift && pcurs == CURSOR_HAND && OpenAwakenSoloPartyDialog(PlayerUnderCursor)) {
+		LastPlayerAction = PlayerActionType::None;
+		return;
+	}
 
 	if (fpv::HandleWorldClick(bShift))
 		return;
@@ -498,7 +509,8 @@ void LeftMouseDown(uint16_t modState)
 				}
 			} else {
 				CheckLevelButton();
-				if (!LevelButtonDown)
+				// Ctrl+click in the world gives a companion order (solo_party.h); the Level Up button keeps its click.
+				if (!LevelButtonDown && (!isCtrlHeld || !AwakenSoloPartyClick(false)))
 					LeftMouseCmd(isShiftHeld);
 			}
 		}
@@ -531,7 +543,7 @@ void LeftMouseUp(uint16_t modState)
 		ReleaseStoreBtn();
 }
 
-void RightMouseDown(bool isShiftHeld)
+void RightMouseDown(bool isShiftHeld, bool isCtrlHeld = false)
 {
 	LastPlayerAction = PlayerActionType::None;
 
@@ -577,6 +589,12 @@ void RightMouseDown(bool isShiftHeld)
 	if (pcursstashitem != StashStruct::EmptyCell && UseStashItem(pcursstashitem))
 		return;
 	if (DidRightClickPartyPortrait())
+		return;
+	// Ctrl+right click in the world orders the companions to follow (solo_party.h). It comes after every guard above,
+	// so a menu, quest text, the spell list or a targeting cursor still gets the click.
+	if (isCtrlHeld && pcurs == CURSOR_HAND && !GetMainPanel().contains(MousePosition)
+	    && !(IsLeftPanelOpen() && GetLeftPanel().contains(MousePosition))
+	    && !(IsRightPanelOpen() && GetRightPanel().contains(MousePosition)) && AwakenSoloPartyClick(true))
 		return;
 	if (pcurs == CURSOR_HAND) {
 		CheckPlrSpell(isShiftHeld);
@@ -889,7 +907,7 @@ void HandleMouseButtonDown(Uint8 button, uint16_t modState)
 	case SDL_BUTTON_RIGHT:
 		if (sgbMouseDown == CLICK_NONE) {
 			sgbMouseDown = CLICK_RIGHT;
-			RightMouseDown((modState & SDL_KMOD_SHIFT) != 0);
+			RightMouseDown((modState & SDL_KMOD_SHIFT) != 0, (modState & SDL_KMOD_CTRL) != 0);
 		}
 		break;
 	default:
@@ -1132,6 +1150,7 @@ void RunGameLoop(interface_mode uMsg)
 	nthread_ignore_mutex(false);
 
 	discord_manager::StartGame();
+	usage_metrics::GameStarted();
 	lua::GameStart();
 #ifdef GPERF_HEAP_FIRST_GAME_ITERATION
 	unsigned run_game_iteration = 0;
@@ -1176,9 +1195,11 @@ void RunGameLoop(interface_mode uMsg)
 		}
 		if (!gbRunGame)
 			break;
-#ifdef DAMNATION_S1_BRIDGE
-		s1_bridge::Poll();
+#ifdef DAMNATION_DEBUG_BRIDGE
+		debug_bridge::Poll();
 #endif
+		awaken_bridge::Poll();
+		AwakenVoicePoll();
 
 		bool drawGame = true;
 		bool processInput = true;
@@ -1187,6 +1208,7 @@ void RunGameLoop(interface_mode uMsg)
 			demo::RecordGameLoopResult(runGameLoop);
 
 		discord_manager::UpdateGame();
+		usage_metrics::Tick();
 
 		if (CompanionHeadless()) SDL_Delay(1); // Preserve network ticks without a rendering frame limiter.
 		if (!runGameLoop) {
@@ -1224,6 +1246,8 @@ void RunGameLoop(interface_mode uMsg)
 		pfile_save_survivors_inventory();
 	}
 	fpv::OnGameEnd();
+	AwakenVoiceFinishSession();
+	usage_metrics::GameEnded();
 	TransitionTo(ApplicationState::Shutdown);
 	demo::NotifyGameLoopEnd();
 
@@ -1295,7 +1319,7 @@ extern "C" void SdlLogToFile(void *userdata, int /*category*/, SDL_LogPriority p
 	PrintHelpOption("--save-dir", _(/* TRANSLATORS: Commandline Option */ "Specify the folder of save files"));
 	PrintHelpOption("--config-dir", _(/* TRANSLATORS: Commandline Option */ "Specify the location of diablo.ini"));
 	PrintHelpOption("--set", _(/* TRANSLATORS: Commandline Option */ "Set a diablo.ini value, e.g. \"Graphics.Zoom Level=2\""));
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 	PrintHelpOption("--headless", "Run a multiplayer companion without graphics, audio or menus");
 	PrintHelpOption("--bot-hero NAME", "Select a multiplayer hero by name");
 	PrintHelpOption("--bot-class CLASS", "Explicitly create a missing hero: rogue, sorcerer or warrior");
@@ -1383,8 +1407,8 @@ void DiabloParseFlags(int argc, char **argv)
 			printInConsole(PROJECT_VERSION);
 			printNewlineInConsole();
 			diablo_quit(0);
-#ifdef DAMNATION_S1_BRIDGE
-		} else if (s1_headless::ParseFlag(arg, i, argc, argv)) {
+#ifdef DAMNATION_DEBUG_BRIDGE
+		} else if (debug_headless::ParseFlag(arg, i, argc, argv)) {
 #endif
 		} else if (arg == "--data-dir") {
 			if (i + 1 == argc) {
@@ -1461,6 +1485,8 @@ void DiabloParseFlags(int argc, char **argv)
 			forceHellfire = true;
 		} else if (arg == "--vanilla") {
 			gbVanilla = true;
+		} else if (arg.starts_with(UnrestLaunchArgument)) {
+			// Checked in DiabloMain, or by the Bevy host before it starts the game.
 		} else if (arg == "--remember-launch-options") {
 			// Handled by ApplyRememberedLaunchOptions.
 		} else if (arg == "--verbose") {
@@ -1527,7 +1553,7 @@ void DiabloParseFlags(int argc, char **argv)
 #endif
 #ifdef DEVILUTIONX_LOBBY
 		} else if (net::lobby::SetDeepLinkUrl(arg)) {
-			// damnationx://join/<gameId>: go straight to joining that lobby game.
+			// damnationx://join/<gameId> from the launcher: go straight to joining that lobby game.
 #endif
 		} else {
 			printInConsole("unrecognized option '");
@@ -1601,9 +1627,6 @@ void ApplicationInit()
 	} else {
 		init_create_window();
 		was_window_init = true;
-#ifdef DEVILUTIONX_LOBBY
-		net::lobby::ListenForDeepLinkUrls(); // SDL_Init replaced the URL handler
-#endif
 	}
 
 	if (!CompanionHeadless()) InitializeScreenReader();
@@ -1660,6 +1683,9 @@ void DiabloInit()
 		}
 	}
 
+	usage_metrics::AskConsentIfNeeded(); // Bots and automated runs are never asked and never send.
+	usage_metrics::AppStarted();
+
 	DiabloInitScreen();
 
 	snd_init();
@@ -1702,6 +1728,7 @@ void DiabloSplash()
 
 void DiabloDeinit()
 {
+	usage_metrics::Shutdown();
 	FreeItemGFX();
 
 #ifdef DEVILUTIONX_TRAINER
@@ -2557,6 +2584,16 @@ void InitKeymapActions()
 	    HelpKeyPressed,
 	    nullptr,
 	    CanPlayerTakeAction);
+#ifdef DX_NATIVE_COMPANION_VOICE
+	options.Keymapper.AddAction(
+	    "CompanionPushToTalk",
+	    N_("Companion push to talk"),
+	    N_("Hold to speak to your companions."),
+	    SDLK_F4,
+	    AwakenVoiceStart,
+	    AwakenVoiceRelease,
+	    [] { return AwakenVoiceEnabled() && !IsChatActive(); });
+#endif
 	options.Keymapper.AddAction(
 	    "Screenshot",
 	    N_("Screenshot"),
@@ -3264,7 +3301,7 @@ void setOnInitialized(void (*callback)())
 
 namespace {
 
-// The launcher passes these; a game opened by a damnationx:// link gets none of them.
+// The launcher passes these; a game started without them (by hand) reuses the last ones.
 bool IsLaunchOption(std::string_view arg, bool &takesValue)
 {
 	takesValue = arg == "--data-dir" || arg == "--hd-dir" || arg == "--set";
@@ -3367,11 +3404,11 @@ int DiabloMain(int argc, char **argv)
 
 	DiabloParseFlags(argc, argv);
 	ApplyRememberedLaunchOptions(argc, argv);
-#ifdef DEVILUTIONX_LOBBY
-	net::lobby::ListenForDeepLinkUrls();
-#endif
-#ifdef DAMNATION_S1_BRIDGE
-	if (const auto error = s1_headless::ValidationError()) {
+	// Before any window: with DAMNATION_REQUIRE_UNREST, only the DamnationX launcher starts the game.
+	if (!host::IsActive() && !RequireUnrestLaunch(UnrestLaunchTokenPath(argc, argv), IsUnattendedRun(argc, argv)))
+		return 1;
+#ifdef DAMNATION_DEBUG_BRIDGE
+	if (const auto error = debug_headless::ValidationError()) {
 		std::fprintf(stderr, "%s\n", error->c_str());
 		return 64;
 	}
@@ -3429,14 +3466,14 @@ int DiabloMain(int argc, char **argv)
 #endif
 	if (!demo::IsRunning()) SaveOptions();
 
-#ifdef DAMNATION_S1_BRIDGE
-	if (HeadlessMode || s1_headless::Rendered()) {
-		if (!s1_headless::PrepareHero()) {
+#ifdef DAMNATION_DEBUG_BRIDGE
+	if (HeadlessMode || debug_headless::Rendered()) {
+		if (!debug_headless::PrepareHero()) {
 			DiabloDeinit();
 			return 1;
 		}
-		StartGame(true, s1_headless::Solo());
-		if (!s1_headless::ConnectionEstablished()) {
+		StartGame(true, debug_headless::Solo());
+		if (!debug_headless::ConnectionEstablished()) {
 			DiabloDeinit();
 			return 1;
 		}
@@ -4046,8 +4083,12 @@ void LoadGameLevelCalculateCursor()
 	CheckCursMove();
 }
 
+void ResetAwakenSoloParty();
+
 std::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 {
+	AwakenVoiceCancel();
+	ResetAwakenSoloParty();
 	const _music_id neededTrack = GetLevelMusic(leveltype);
 
 	ClearFloatingNumbers();
@@ -4120,6 +4161,9 @@ std::expected<void, std::string> LoadGameLevel(bool firstflag, lvl_entry lvldir)
 	UnstuckChargers();
 
 	LoadGameLevelLightVision();
+	// A full save load installs the occupancy grid after LoadGameLevel returns.
+	if (lvldir != ENTRY_LOAD)
+		SpawnAwakenSoloParty();
 
 	if (leveltype == DTYPE_CRYPT) {
 		LoadGameLevelCrypt();

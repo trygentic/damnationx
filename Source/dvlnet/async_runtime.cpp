@@ -24,9 +24,10 @@
 #include "control/control.hpp"
 #include "cursor.h"
 #include "diablo.h"
-#ifdef DAMNATION_S1_BRIDGE
-#include "s1_headless.hpp"
+#ifdef DAMNATION_DEBUG_BRIDGE
+#include "debug_headless.hpp"
 #endif
+#include "dvlnet/async_hirelings.h"
 #include "dvlnet/async_item_animation.hpp"
 #include "dvlnet/async_session.h"
 #include "engine/random.hpp"
@@ -62,7 +63,7 @@ namespace {
 using net::async::Bytes;
 constexpr unsigned MaxWorldMissiles = 2048;
 constexpr size_t MaxRawWorldBytes = 1024 * 1024;
-constexpr uint32_t WorldSnapshotVersion = 5;
+constexpr uint32_t WorldSnapshotVersion = 6;
 net::async::Session Session;
 bool Running = false;
 bool Installing = false;
@@ -197,7 +198,7 @@ bool InventoryMutationIntent(std::span<const std::byte> payload)
 		payload = payload.subspan(45);
 	}
 	const unsigned first = std::to_integer<uint8_t>(payload[0]);
-	if (first == UseInventoryIntent || first == StoreIntent || first == TargetItemIntent || first == SurvivorsEquipIntent) return true;
+	if (first == UseInventoryIntent || first == StoreIntent || first == TargetItemIntent || first == SurvivorsEquipIntent || first == net::async::HirelingIntent) return true;
 	const size_t offset = InputCommandOffset(payload);
 	if (payload.size() <= offset) return false;
 	switch (static_cast<_cmd_id>(payload[offset])) {
@@ -453,6 +454,8 @@ struct World {
 	std::array<Quest, MAXQUESTS> quests;
 	std::array<Portal, MAXPORTAL> portals;
 	std::vector<std::byte> tiles;
+	// Hirelings the authority simulates in free player slots (dvlnet/host_actors.hpp).
+	std::vector<net::async::HostActor> actors;
 };
 void TransferWorld(Codec &c, World &w)
 {
@@ -540,13 +543,22 @@ void TransferWorld(Codec &c, World &w)
 	}
 	if (c.reading) w.tiles.resize(count);
 	c.Raw(w.tiles.data(), count);
+	count = static_cast<uint32_t>(w.actors.size());
+	c.Scalar(count);
+	if (count > net::async::MaxHostActors) {
+		c.valid = false;
+		return;
+	}
+	if (c.reading) w.actors.resize(count);
+	for (auto &a : w.actors)
+		c.Fields(a.id, a.owner, a.slot, a.heroClass, a.order, a.generation, a.target, a.x, a.y);
 }
 
 void Send(uint8_t destination, std::span<const std::byte> bytes)
 {
 	if (destination == 0xFF) {
 		for (uint8_t peer = 0; peer < Players.size(); ++peer)
-			if (peer != MyPlayerId && Players[peer].plractive)
+			if (peer != MyPlayerId && Players[peer].plractive && !AsyncNetIsHostActorSlot(peer))
 				SNetSendMessage(peer, const_cast<std::byte *>(bytes.data()), bytes.size());
 	} else if (destination < Players.size() && destination != MyPlayerId) {
 		SNetSendMessage(destination, const_cast<std::byte *>(bytes.data()), bytes.size());
@@ -672,6 +684,8 @@ Bytes CaptureWorld()
 	std::copy(std::begin(Quests), std::end(Quests), world.quests.begin());
 	std::copy(std::begin(Portals), std::end(Portals), world.portals.begin());
 	world.tiles = CaptureTiles();
+	const auto actors = AsyncNetHostActors();
+	world.actors.assign(actors.begin(), actors.end());
 	Codec codec;
 	TransferWorld(codec, world);
 	if (codec.bytes.size() > MaxRawWorldBytes) return { };
@@ -834,6 +848,8 @@ bool ValidateWorld(const World &world)
 		if (!validItem(item.packed)) return reject("ground item");
 	if (world.version != WorldSnapshotVersion || world.level >= NUMLEVELS || world.monsters.size() > MaxMonsters)
 		return reject("version, level, or monster count");
+	if (!net::async::HostActorTable::Valid(world.actors))
+		return reject("hireling table");
 	for (const auto &p : world.players) {
 		if (!p.active) continue;
 		if (!validItem(p.held) || std::memchr(p.packed.pName, 0, sizeof(p.packed.pName)) == nullptr) return reject("player name or held item");
@@ -977,10 +993,25 @@ void Install(const net::async::State &state, std::span<const net::async::Command
 	const bool localInventoryPending = std::any_of(pending.begin(), pending.end(), [](const net::async::Command &command) {
 		return InventoryMutationIntent(command.payload);
 	});
+	// A hireling's record arrives only in the snapshot: no native player info is sent for it.
+	const auto rebuild = AsyncHirelingsInstall(world.actors);
 	for (unsigned i = 0; i < Players.size(); ++i) {
 		if (!world.players[i].active) {
 			Players[i].plractive = false;
 			continue;
+		}
+		if (i < rebuild.size() && rebuild[i]) {
+			Player &actor = Players[i];
+			actor = {};
+			if (!UnPackNetPlayer(world.players[i].packed, actor)) {
+				actor = {};
+				continue;
+			}
+			ResetPlayerGFX(actor);
+			actor.plractive = true;
+			SyncInitPlr(actor);
+			ItemHashValid[i] = false;
+			Visuals[i].valid = false;
 		}
 		const Point old = ActorPixels(Players[i].position, Players[i].isWalking(), Players[i]._pdir, Players[i].AnimInfo);
 		RestorePlayer(Players[i], world.players[i], i == MyPlayerId && localInventoryPending);
@@ -1249,6 +1280,7 @@ void AsyncNetInitialize()
 	RewindTicks.fill(0);
 	RewindHistory.clear();
 	Predictions.clear();
+	AsyncHirelingsReset();
 	if (Running) {
 		const std::array<std::byte, 1> version { static_cast<std::byte>(net::async::ProtocolVersion) };
 		Session.SendExtension(255, version, Send);
@@ -1264,6 +1296,7 @@ void AsyncNetShutdown()
 	Installing = false;
 	RewindHistory.clear();
 	Predictions.clear();
+	AsyncHirelingsReset();
 }
 
 bool AsyncNetSendCommand(std::span<const std::byte> command)
@@ -1322,10 +1355,10 @@ bool AsyncNetHandlePacket(uint8_t sender, std::span<const std::byte> packet)
 	if (packet.size() < 4) return false;
 	if (packet[0] != std::byte { 'A' } || packet[1] != std::byte { 'N' } || packet[2] != std::byte { 'E' } || packet[3] != std::byte { 'T' }) return false;
 	if (!AsyncNetEnabled()) return true;
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 	// Isolated rendered-bot QA can delay the first authority snapshot so the
 	// joining overlay is observable. Other protocol traffic still proceeds.
-	if (s1_headless::Rendered() && std::getenv("DAMNATIONX_QA_DELAY_INITIAL_SNAPSHOT") != nullptr
+	if (debug_headless::Rendered() && std::getenv("DAMNATIONX_QA_DELAY_INITIAL_SNAPSHOT") != nullptr
 	    && !AsyncNetIsAuthority() && InstalledSnapshots == 0 && sender == 0
 	    && packet.size() >= 8 && packet[5] == std::byte { 2 }
 	    && SDL_GetTicks() - LastReceive < 8000U)
@@ -1342,8 +1375,12 @@ void AsyncNetBeforeTick()
 {
 	if (!AsyncNetEnabled()) return;
 	const uint32_t now = SDL_GetTicks();
+	// Before the peer loop, so a human who just connected in a hireling's slot gets it now.
+	if (AsyncNetIsAuthority()) AsyncHirelingsBeforeTick();
 	for (uint8_t peer = 0; peer < Players.size(); ++peer) {
-		Session.SetPeerConnected(peer, Players[peer].plractive);
+		// A hireling's slot has no network peer: no snapshots, no reliable queue, no version negotiation.
+		const bool hostActor = AsyncNetIsHostActorSlot(peer);
+		Session.SetPeerConnected(peer, Players[peer].plractive && !hostActor);
 		if (!Players[peer].plractive) {
 			if (ConnectedPeers[peer]) SurvivorsForgetCoopLedger(peer);
 			if (ConnectedPeers[peer]) RewindHistory.clear();
@@ -1358,7 +1395,7 @@ void AsyncNetBeforeTick()
 			continue;
 		}
 		ConnectedPeers[peer] = true;
-		if (peer == MyPlayerId) continue;
+		if (peer == MyPlayerId || hostActor) continue;
 		if (NegotiationStarted[peer] == 0) NegotiationStarted[peer] = now;
 		if (AsyncNetIsAuthority() && !Negotiated[peer] && now - NegotiationStarted[peer] > (Players[peer]._pLvlChanging ? 30000U : 5000U))
 			SNetDropPlayer(peer, net::leaveinfo_t::LEAVE_DROP);
@@ -1509,6 +1546,12 @@ void AsyncNetBeforeTick()
 				if (!IsSurvivorsMode() || !player.isOnActiveLevel() || player.hasNoLife()) return;
 				ApplyingCommand = true;
 				SurvivorsEquipInventoryItem(player, index, seed);
+				ApplyingCommand = false;
+				return;
+			}
+			if (payload.size() == net::async::HirelingRequestBytes && std::to_integer<uint8_t>(payload[0]) == net::async::HirelingIntent) {
+				ApplyingCommand = true;
+				AsyncHirelingsApplyRequest(player, payload);
 				ApplyingCommand = false;
 				return;
 			}
@@ -1730,6 +1773,13 @@ bool AsyncNetSurvivorsEquip(unsigned index, uint32_t seed)
 	encoded.Fields(index, seed);
 	if (QueueRuntimeInput(encoded.bytes)) Session.PumpInputs(SDL_GetTicks(), Send);
 	else EventPlrMsg("Network input backlog is full; awaiting authority acknowledgement.");
+	return true;
+}
+
+bool AsyncNetQueueHirelingRequest(std::span<const std::byte> request)
+{
+	if (!AsyncNetEnabled() || !QueueRuntimeInput(request)) return false;
+	Session.PumpInputs(SDL_GetTicks(), Send);
 	return true;
 }
 

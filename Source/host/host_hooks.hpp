@@ -60,6 +60,8 @@ void OnGameTick();
 bool ShowFatalDialogs();
 
 /** CheckCursMove: the tile the host's 3D pick hit; false when the host sends no pick (classic picking runs). */
+bool VoicePointerTile(Point &tile);
+bool VoiceHasFocus();
 bool PickedTile(Point &tile);
 /** CheckCursMove: turns the host's picked entity into the cursor target (pcursmonst, pcursitem, ...). */
 bool ApplyPickToCursor();
@@ -120,6 +122,8 @@ inline uint32_t GameClockMs() { return 0; }
 inline void OnGameTick() { }
 inline void OnGameQuit(int) { }
 inline bool ShowFatalDialogs() { return true; }
+inline bool VoicePointerTile(Point &) { return false; }
+inline bool VoiceHasFocus() { return false; }
 inline bool PickedTile(Point &) { return false; }
 inline bool ApplyPickToCursor() { return false; }
 inline Point WalkTarget(Point tile) { return tile; }

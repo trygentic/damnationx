@@ -127,13 +127,36 @@ verbose log lists every placed prop per level (`3D props: level ...`).
 
 ## 3D characters (HD pack)
 
-The HD pack carries one skinned model per class, built from `assets/downloaded/hd/damnationx_3d_characters_*`
-(`characters` in `tools/packs/3d/hd.pack.json`; the .blend sources are never packed):
+The HD pack carries one skinned model per class, built from `assets/downloaded/hd/beta12-lowpoly/`
+(`characters` in `tools/packs/3d/hd.pack.json`; the .blend sources are never packed).
+The `beta12-lowpoly` files are the beta12 models with the rogue body cut to 20k triangles, the sorcerer body to
+12k, the warrior gloves to 3k each and every weapon over 4k to 3k, in Blender (Decimate, collapse, per material).
+The rogue's head and neck are kept whole (`lp2`; a plan's `keep` bones): cut evenly to 15k, her face lost three
+quarters of its 6k triangles. Her whole body also takes the full mesh's normals, so the reduced face and hips shade as
+smoothly as the source.
+Only geometry changed: animations, textures, skin, bind matrices, node names and extras are byte-identical. The
+scripts and before/after renders are in `beta12-lowpoly/scripts` and `qa` next to the models.
+The `-fc` versions add the Flail and the Cleaver (`Flail_RIGHT`, `Cleaver_RIGHT` or the Rogue's `Cleaver_TWOHANDED`, and
+both `_Town_Stowed`; `fc2`: the cleaver at kitchen-cleaver size), modelled procedurally in Blender from their inventory icons and fitted in the frames of the
+Morning Star and the Small Axe (`beta12-lowpoly/scripts/weapons`). The flail's chain is four new joints
+(`Flail_Chain_00..03`, ball on `Flail_Ball`) under the right hand, swung at runtime as the spring chain `flail_chain`
+in the root extras `DAMNATIONX_springBone` (`render3d/spring_bone.cpp`; the Rust host's `app/flail.rs`); no clip keys it.
+
+The `-pf1` versions (`assets/downloaded/hd/beta12-feedback/`, scripts in its `scripts/`) answer player feedback by
+editing only animation keys and one texture; the meshes, skin and other clips are unchanged. Warrior: every clip but
+the death has its neck and head tipped back so the head sits over the shoulders as the Rogue's does (neck about 12 degrees
+forward of vertical, head 8), and the sword/unarmed `attack` sinks half as far below the dungeon stand (hips at 90% of
+standing height, feet kept planted). Rogue: the town clips, which kept the bind pose's legs, and the sword, mace and
+block clips bring the ankles to 0.29 m apart (from 0.41 to 0.47; her dungeon stand is 0.28), and her skin is warmer and
+about 10% darker in `rogue_basecolor_repaired`. The Rust host also draws the Warrior at 0.9 of the shared pack scale
+(`WARRIOR_SCALE`, `app/world_extras.rs`): next to the Rogue his silhouette was 1.86 times hers, where the classic
+sprites are 1.2 to 1.4 times.
 
 | File | Model |
 | --- | --- |
-| `hd/3d/warrior/warrior.glb`, `warrior_1024.glb` | Warrior v10b: 81 meshes, 121 joints, 37 clips |
-| `hd/3d/rogue/rogue.glb`, `rogue_1024.glb` | Rogue v24d: 77 meshes, 121 joints, 56 clips |
+| `hd/3d/warrior/warrior.glb`, `warrior_1024.glb` | Warrior W2m-p-axe-lp-fc2-pf1: 234k triangles, 107 meshes, 126 joints, 64 clips |
+| `hd/3d/rogue/rogue.glb`, `rogue_1024.glb` | Rogue r2c-axe-lp2-fc2-pf1: 231k triangles, 103 meshes, 126 joints, 115 clips |
+| `hd/3d/sorcerer/sorcerer.glb`, `sorcerer_1024.glb` | Sorcerer 48i-lp-fc2: 248k triangles, 125 of 128 meshes, 173 joints, 118 clips |
 | `hd/3d/warrior/warrior_viewmodel.glb`, `warrior_viewmodel_1024.glb` | the older warrior (rigid sword and shield) for the first-person weapon |
 | `hd/3d/characters.json` | manifest: class, version, file, variants, joints, meshes, clips, sha256 |
 

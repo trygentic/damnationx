@@ -66,6 +66,10 @@ enum class TalkID : uint8_t {
 	Tavern,
 	Drunk,
 	Barmaid,
+	AwakenRogue,
+	AwakenSorcerer,
+	/** Ogden's companions for hire (solo_party.h). */
+	TavernHire,
 };
 
 /** Currently active store */

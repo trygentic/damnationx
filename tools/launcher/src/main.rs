@@ -12,6 +12,8 @@ use eframe::egui;
 #[cfg(not(target_arch = "wasm32"))]
 mod assets;
 #[cfg(not(target_arch = "wasm32"))]
+mod companion_pilot;
+#[cfg(not(target_arch = "wasm32"))]
 mod d2r_cache;
 #[cfg(not(target_arch = "wasm32"))]
 mod d2r_resume;
@@ -19,6 +21,8 @@ mod d2r_resume;
 mod jobs;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
+#[cfg(not(target_arch = "wasm32"))]
+mod unrest_launch;
 
 /// (ini key, label, default). Section is the part before the first '.'.
 const TOGGLES: &[(&str, &str, bool)] = &[
@@ -469,7 +473,7 @@ fn play(ctx: &egui::Context, args: &[String], data_dir: &str, hd_dir: &str, _siz
     let mut cmd = std::process::Command::new(&game);
     // Without this the game turns Hellfire on whenever it finds hellfire.mpq in any search path.
     cmd.arg("--diablo");
-    // A game opened by a damnationx:// link starts without arguments; it reuses these.
+    // A game started without arguments (by hand) reuses these.
     cmd.arg("--remember-launch-options");
     if !data_dir.is_empty() {
         cmd.args(["--data-dir", data_dir]);
@@ -480,9 +484,6 @@ fn play(ctx: &egui::Context, args: &[String], data_dir: &str, hd_dir: &str, _siz
     for arg in args {
         cmd.args(["--set", arg]);
     }
-    if let Ok(path) = std::fs::canonicalize(&game) {
-        register_url_scheme(&path);
-    }
     match cmd.spawn() {
         Ok(_) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
         Err(e) => eprintln!(
@@ -491,98 +492,6 @@ fn play(ctx: &egui::Context, args: &[String], data_dir: &str, hd_dir: &str, _siz
         ),
     }
 }
-
-// ---- damnationx://join/<gameId> links (Discord "Open in desktop game") ----
-// macOS registers the scheme in the app's Info.plist. Windows and Linux get a per-user handler
-// that runs the game with the URL as its argument; the game reuses the launcher's last options.
-// Best effort and silent: Play works the same if this fails. UNTESTED on Windows and Linux.
-
-/// `reg add` argument lists for HKCU\Software\Classes\damnationx.
-#[cfg(any(test, windows))]
-fn windows_url_scheme_commands(game: &str) -> Vec<Vec<String>> {
-    let key = r"HKCU\Software\Classes\damnationx";
-    let add = |key: String, value: &[&str], data: String| {
-        let mut args = vec!["add".to_owned(), key];
-        args.extend(value.iter().map(|v| v.to_string()));
-        args.extend(["/d".to_owned(), data, "/f".to_owned()]);
-        args
-    };
-    vec![
-        add(
-            key.to_owned(),
-            &["/ve"],
-            "URL:DamnationX Protocol".to_owned(),
-        ),
-        add(key.to_owned(), &["/v", "URL Protocol"], String::new()),
-        add(
-            format!(r"{key}\shell\open\command"),
-            &["/ve"],
-            format!("\"{game}\" \"%1\""),
-        ),
-    ]
-}
-
-/// The .desktop entry, or None for a path the Exec quoting rules would need escapes for.
-#[cfg(any(test, target_os = "linux"))]
-fn linux_desktop_entry(game: &str) -> Option<String> {
-    if game.contains(['"', '`', '$', '\\', '\n']) {
-        return None;
-    }
-    Some(format!(
-        "[Desktop Entry]\nType=Application\nName=DamnationX\nExec=\"{game}\" %u\nMimeType=x-scheme-handler/damnationx;\nNoDisplay=true\nTerminal=false\n"
-    ))
-}
-
-#[cfg(windows)]
-fn register_url_scheme(game: &std::path::Path) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    // canonicalize gives a \\?\ verbatim path; the shell wants the plain form.
-    let game = game.display().to_string();
-    let game = game.strip_prefix(r"\\?\").unwrap_or(&game);
-    for args in windows_url_scheme_commands(game) {
-        let _ = std::process::Command::new("reg")
-            .args(args)
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn register_url_scheme(game: &std::path::Path) {
-    let Some(entry) = linux_desktop_entry(&game.display().to_string()) else {
-        return;
-    };
-    let Some(data) = std::env::var_os("XDG_DATA_HOME")
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".local/share"))
-        })
-    else {
-        return;
-    };
-    let dir = data.join("applications");
-    let file = dir.join("damnationx.desktop");
-    if std::fs::read_to_string(&file).is_ok_and(|old| old == entry) {
-        return;
-    }
-    if std::fs::create_dir_all(&dir).is_err() || std::fs::write(&file, entry).is_err() {
-        return;
-    }
-    let _ = std::process::Command::new("xdg-mime")
-        .args([
-            "default",
-            "damnationx.desktop",
-            "x-scheme-handler/damnationx",
-        ])
-        .output();
-    let _ = std::process::Command::new("update-desktop-database")
-        .arg(&dir)
-        .output();
-}
-
-#[cfg(not(any(windows, target_os = "linux", target_arch = "wasm32")))]
-fn register_url_scheme(_game: &std::path::Path) {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
@@ -800,45 +709,3 @@ fn hud_and_adria_preset_migrates_once() {
     assert!(migrated.text().contains("LauncherDefaultsVersion=1"));
 }
 
-#[test]
-fn url_scheme_registration_entries() {
-    let cmds = windows_url_scheme_commands(r"C:\Games\DamnationX\devilutionx.exe");
-    assert_eq!(
-        cmds[0],
-        [
-            "add",
-            r"HKCU\Software\Classes\damnationx",
-            "/ve",
-            "/d",
-            "URL:DamnationX Protocol",
-            "/f"
-        ]
-    );
-    assert_eq!(
-        cmds[1],
-        [
-            "add",
-            r"HKCU\Software\Classes\damnationx",
-            "/v",
-            "URL Protocol",
-            "/d",
-            "",
-            "/f"
-        ]
-    );
-    assert_eq!(
-        cmds[2],
-        [
-            "add",
-            r"HKCU\Software\Classes\damnationx\shell\open\command",
-            "/ve",
-            "/d",
-            r#""C:\Games\DamnationX\devilutionx.exe" "%1""#,
-            "/f"
-        ]
-    );
-    let entry = linux_desktop_entry("/opt/damnation x/devilutionx").unwrap();
-    assert!(entry.contains("Exec=\"/opt/damnation x/devilutionx\" %u\n"));
-    assert!(entry.contains("MimeType=x-scheme-handler/damnationx;\n"));
-    assert_eq!(linux_desktop_entry("/opt/$HOME/devilutionx"), None);
-}

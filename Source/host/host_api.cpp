@@ -5,6 +5,8 @@
  * host_runtime.cpp, input in host_input.cpp and the snapshot in host_snapshot.cpp.
  */
 #include "host/host_internal.hpp"
+#include "solo_voice.h"
+#include "usage_graphics.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -34,6 +36,7 @@ extern "C" jint JNI_OnLoad(JavaVM *, void *);
 #include "dvlnet/async_runtime.h"
 #include "d2sound/d2sound_core.hpp"
 #include "engine/assets.hpp"
+#include "engine/render/hd_sprites.hpp"
 #include "engine/sound.h"
 #include "headless_mode.hpp"
 #include "interfac.h"
@@ -44,6 +47,7 @@ extern "C" jint JNI_OnLoad(JavaVM *, void *);
 #include "render3d/world_level.hpp"
 #include "stores.h"
 #include "tables/monstdat.h"
+#include "unrest_required.hpp"
 #include "utils/display.h"
 #include "utils/log.hpp"
 #include "utils/paths.h"
@@ -85,6 +89,8 @@ void ParseArgs(int argc, const char *const *argv)
 			Options.hdDisabled = true;
 		} else if (arg == "--host-continue") {
 			Options.continueGame = true;
+		} else if (arg == "--host-resume-last") {
+			Options.resumeLast = true;
 		} else if (arg == "--host-hide-cursor") {
 			Options.hideCursor = true;
 		} else {
@@ -201,6 +207,21 @@ bool HostInit(const HostInitParams &params)
 		return false;
 	}
 	return true;
+}
+
+bool HostRequireUnrestLaunch(const std::string &tokenPath, bool exempt)
+{
+	return RequireUnrestLaunch(tokenPath, exempt);
+}
+
+std::unique_ptr<std::string> HostVoiceMicrophones()
+{
+	return ListAwakenMicrophones();
+}
+
+void HostSetVoiceMicrophone(const std::string &name)
+{
+	SetAwakenVoiceMicrophone(name);
 }
 
 void HostSubmitInput(const HostInputFrame &input)
@@ -387,6 +408,11 @@ void HostSetHeroVoiceD2(bool d2)
 	SetDiablo2HeroVoices(d2);
 }
 
+void HostSetHdHeroImposter(bool enabled)
+{
+	HdSpritesSetHostHeroImposter(enabled);
+}
+
 uint32_t HostApiVersionInUse()
 {
 	return ApiVersionInUse;
@@ -419,6 +445,11 @@ HostRenderMode HostGetRenderMode()
 void HostSetRenderModeCallback(HostRenderModeCallback callback, void *user)
 {
 	SetRenderModeCallback(callback, user);
+}
+
+void HostSetUsageGraphics(const char *fields)
+{
+	usage_metrics::SetHostGraphics(fields != nullptr ? fields : "");
 }
 
 uint32_t HostInstalledPacks()

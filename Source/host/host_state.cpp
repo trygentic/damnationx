@@ -303,6 +303,7 @@ uint8_t TownerOfStore(TalkID store)
 	case TalkID::StorytellerIdentifyShow:
 		return TOWN_STORY;
 	case TalkID::Tavern:
+	case TalkID::TavernHire:
 		return TOWN_TAVERN;
 	case TalkID::Drunk:
 		return TOWN_DRUNK;

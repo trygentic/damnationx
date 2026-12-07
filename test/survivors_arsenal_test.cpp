@@ -182,5 +182,16 @@ TEST_F(SurvivorsDraft, PermanentBonusesApplyOnceAndResetBetweenRuns)
 	EXPECT_FALSE(ChooseSurvivorsArsenalUpgrade(0));
 }
 
+TEST(SurvivorsWeapons, ProjectilesStopNearTheArsenalRange)
+{
+	for (long long pixelsPerTick : { 4LL, 16LL, 32LL }) {
+		const long long speed = pixelsPerTick << 16;
+		const long long travelled = SurvivorsProjectileRangeTicks(speed) * pixelsPerTick;
+		EXPECT_GE(travelled, SurvivorsArsenalRangeTiles * 48LL);
+		EXPECT_LE(travelled, SurvivorsArsenalRangeTiles * 48LL + pixelsPerTick);
+	}
+	EXPECT_EQ(SurvivorsProjectileRangeTicks(0), 0x7fffffff); // Stationary effects keep their own lifetime.
+}
+
 } // namespace
 } // namespace devilution

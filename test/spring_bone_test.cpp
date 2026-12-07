@@ -256,7 +256,7 @@ TEST(SpringBone, SorcererClothStaysAttachedThroughTheWalk)
 	std::string error;
 	ASSERT_TRUE(LoadGltfModel(bytes, model, error)) << error;
 	ASSERT_TRUE(model.springError.empty()) << model.springError;
-	EXPECT_EQ(model.springs.chains.size(), 20U);
+	EXPECT_GE(model.springs.chains.size(), 20U); // 20 cloth chains (plus the flail's, in the HD pack)
 	EXPECT_GE(model.springs.capsules.size(), 19U);
 	int walk = model.findClip("walk");
 	if (walk < 0)
@@ -280,6 +280,40 @@ TEST(SpringBone, SorcererClothStaysAttachedThroughTheWalk)
 			}
 		}
 	}
+}
+
+// Point DAMNATIONX_HERO_GLB at an HD hero GLB with the Flail (beta12-lowpoly or later): its chain hangs from the hand.
+TEST(SpringBone, FlailChainHangsBelowTheHand)
+{
+	const char *path = std::getenv("DAMNATIONX_HERO_GLB");
+	if (path == nullptr)
+		GTEST_SKIP() << "set DAMNATIONX_HERO_GLB to an HD hero GLB with the Flail";
+	std::ifstream file(path, std::ios::binary);
+	const std::vector<uint8_t> bytes { std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>() };
+	GltfModel model;
+	std::string error;
+	ASSERT_TRUE(LoadGltfModel(bytes, model, error)) << error;
+	ASSERT_TRUE(model.springError.empty()) << model.springError;
+	const auto node = [&](std::string_view name) {
+		for (size_t i = 0; i < model.nodes.size(); ++i)
+			if (model.nodes[i].name == name) return static_cast<int>(i);
+		return -1;
+	};
+	const int hand = node("mixamorig:RightHand"), ball = node("Flail_Ball");
+	ASSERT_GE(hand, 0);
+	ASSERT_GE(ball, 0);
+	const int stand = model.findClip("stand_mace");
+	ASSERT_GE(stand, 0);
+	std::vector<NodePose> pose;
+	std::vector<Mat4> globals;
+	SpringState state;
+	for (int frame = 0; frame < 120; ++frame) {
+		SampleClip(model, stand, static_cast<float>(frame) / 60.0F, true, pose);
+		ComputeGlobalMatrices(model, pose, globals);
+		UpdateSprings(model, pose, globals, state, 1.0F / 60.0F, 0.0F);
+	}
+	// held out straight in the bind pose, the 0.37 m chain now hangs: the ball is well below the hand
+	EXPECT_LT(globals[ball](1, 3), globals[hand](1, 3) - 0.25F);
 }
 
 } // namespace

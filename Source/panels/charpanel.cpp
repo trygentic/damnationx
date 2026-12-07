@@ -14,6 +14,7 @@
 #include "engine/render/text_render.hpp"
 #include "panels/ui_panels.hpp"
 #include "player.h"
+#include "survivors.h"
 #include "tables/playerdat.hpp"
 #include "utils/algorithm/container.hpp"
 #include "utils/display.h"
@@ -130,7 +131,11 @@ PanelEntry panelEntries[] = {
 	    []() { return StyledText { UiFlags::ColorWhite, std::string(InspectPlayer->getClassName()) }; } },
 
 	{ N_("Level"), { 57, 52 }, 57, 45,
-	    []() { return StyledText { UiFlags::ColorWhite, StrCat(InspectPlayer->getCharacterLevel()) }; } },
+	    []() {
+	        // Survivors shows the run level, the same number as the HUD.
+	        const unsigned level = IsSurvivorsMode() && InspectPlayer == MyPlayer ? GetSurvivorsRunStatus().level : InspectPlayer->getCharacterLevel();
+	        return StyledText { UiFlags::ColorWhite, StrCat(level) };
+	    } },
 	{ N_("Experience"), { TopRightLabelX, 52 }, 99, 91,
 	    []() {
 	        return StyledText { UiFlags::ColorWhite, FormatInteger(InspectPlayer->_pExperience) };

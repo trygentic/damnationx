@@ -112,6 +112,7 @@ set(tests
   renderer_test
   scrollrt_golden_test
   ui_scale_hit_test
+  option_lock_test
 )
 if(DEVILUTIONX_D2_SOUND_IMPORT)
   list(APPEND tests d2sound_test)
@@ -126,11 +127,14 @@ set(standalone_tests
   file_util_test
   format_int_test
   hd_floor_test
+  hireling_rules_test
   ini_test
   mod_identity_test
   palette_blending_test
   parse_int_test
   path_test
+  solo_party_steps_test
+  solo_party_tactics_test
   freeform_movement_test
   fpv_camera_test
   fpv_math_test
@@ -140,9 +144,13 @@ set(standalone_tests
   sheen_bidi_test
   static_vector_test
   str_cat_test
+  unrest_launch_test
   utf8_test
+  usage_terms_test
+  usage_graphics_test
   dvlnet_session_test
   dvlnet_async_test
+  dvlnet_host_actors_test
   gbuffer_test
   clx_normal_map_test
   tile_geometry_test
@@ -258,6 +266,7 @@ target_link_dependencies(dun_render_benchmark
   unordered_dense::unordered_dense
 )
 target_link_dependencies(file_util_test PRIVATE libdevilutionx_file_util app_fatal_for_testing)
+target_link_dependencies(unrest_launch_test PRIVATE libdevilutionx_unrest_launch app_fatal_for_testing)
 target_link_dependencies(format_int_test PRIVATE libdevilutionx_format_int language_for_testing)
 target_link_dependencies(hd_floor_test PRIVATE libdevilutionx_hd_floor)
 target_link_dependencies(ini_test PRIVATE libdevilutionx_ini app_fatal_for_testing)
@@ -274,6 +283,7 @@ target_link_dependencies(palette_blending_benchmark
 )
 target_link_dependencies(parse_int_test PRIVATE libdevilutionx_parse_int)
 target_link_dependencies(path_test PRIVATE libdevilutionx_pathfinding libdevilutionx_direction app_fatal_for_testing)
+target_link_dependencies(solo_party_steps_test PRIVATE libdevilutionx_pathfinding app_fatal_for_testing)
 target_link_dependencies(freeform_movement_test PRIVATE libdevilutionx_freeform_movement)
 target_link_dependencies(fpv_camera_test PRIVATE libdevilutionx_fpv_math)
 target_link_dependencies(fpv_math_test PRIVATE libdevilutionx_fpv_math)
@@ -441,4 +451,5 @@ endif()
 
 # Asynchronous protocol is exercised without native globals or game data.
 target_sources(dvlnet_async_test PRIVATE Source/dvlnet/async_session.cpp)
+target_sources(dvlnet_host_actors_test PRIVATE Source/dvlnet/host_actors.cpp)
 target_sources(dvlnet_session_test PRIVATE Source/dvlnet/session.cpp)

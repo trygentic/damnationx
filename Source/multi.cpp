@@ -3,12 +3,14 @@
  *
  * Implementation of functions for keeping multiplaye games in sync.
  */
+#include "solo_party.h"
 #include "multi.h"
+#include "dvlnet/async_hirelings.h"
 #include "dvlnet/async_runtime.h"
 #include "dvlnet/async_session.h"
-#ifdef DAMNATION_S1_BRIDGE
-#include "s1_headless.hpp"
-#include "s1_bridge.hpp"
+#ifdef DAMNATION_DEBUG_BRIDGE
+#include "debug_headless.hpp"
+#include "debug_bridge.hpp"
 #include "headless_mode.hpp"
 #endif
 
@@ -272,8 +274,11 @@ void ParseTurn(uint8_t pnum, uint32_t turn)
 
 void PlayerLeftMsg(Player &player, bool left)
 {
-#ifdef DAMNATION_S1_BRIDGE
-	if (player.plractive && &player != MyPlayer) s1_bridge::PlayerLeft(player.getId());
+	// A hireling has no peer behind it: the network never joins or leaves for it (dvlnet/async_hirelings.h).
+	if (AsyncNetIsHostActor(player))
+		return;
+#ifdef DAMNATION_DEBUG_BRIDGE
+	if (player.plractive && &player != MyPlayer) debug_bridge::PlayerLeft(player.getId());
 #endif
 	if (&player == InspectPlayer)
 		InspectPlayer = MyPlayer;
@@ -313,6 +318,8 @@ void PlayerLeftMsg(Player &player, bool left)
 		}
 		EventPlrMsg(FormatRuntime(pszFmt, player._pName));
 	}
+	if (left)
+		AsyncNetHostActorsOwnerLeft(player.getId());
 	player.plractive = false;
 	player._pName[0] = '\0';
 	ResetPlayerGFX(player);
@@ -535,7 +542,10 @@ void UnregisterNetEventHandlers()
 
 bool InitSingle(GameData *gameData)
 {
-	Players.resize(1);
+	// The campaign always has the two party slots, empty until the hero hires someone. Survivors brings its pair only when
+	// the launcher toggle asks for them.
+	Players.resize(!IsSurvivorsMode() || std::getenv("DX_AWAKEN_SOLO_PARTY") != nullptr ? 3 : 1);
+	ResetAwakenSoloPartyAddressee();
 
 	if (!SNetInitializeProvider(SELCONN_LOOPBACK, gameData)) {
 		return false;
@@ -552,10 +562,11 @@ bool InitSingle(GameData *gameData)
 	MyPlayer = &Players[MyPlayerId];
 	InspectPlayer = MyPlayer;
 	gbIsMultiplayer = false;
+	ClearHirelings();
 
-#ifdef DAMNATION_S1_BRIDGE
-	if ((HeadlessMode || s1_headless::Rendered()) && s1_headless::Solo()) {
-		if (!s1_headless::PrepareSoloPlayer()) return false;
+#ifdef DAMNATION_DEBUG_BRIDGE
+	if ((HeadlessMode || debug_headless::Rendered()) && debug_headless::Solo()) {
+		if (!debug_headless::PrepareSoloPlayer()) return false;
 	} else
 #endif
 		pfile_read_player_from_save(gSaveNumber, *MyPlayer);
@@ -569,11 +580,11 @@ bool InitMulti(GameData *gameData)
 
 	int playerId;
 
-#ifdef DAMNATION_S1_BRIDGE
-	if (HeadlessMode || s1_headless::Rendered()) {
-		if (!s1_headless::InitializeNetwork(gameData)) return false;
+#ifdef DAMNATION_DEBUG_BRIDGE
+	if (HeadlessMode || debug_headless::Rendered()) {
+		if (!debug_headless::InitializeNetwork(gameData)) return false;
 		RegisterNetEventHandlers();
-		if (!s1_headless::Connect(gameData, &playerId)) return false;
+		if (!debug_headless::Connect(gameData, &playerId)) return false;
 	} else
 #endif
 	while (true) {
@@ -941,7 +952,7 @@ bool NetInit(bool bSinglePlayer)
 		if (!sgbPlayerTurnBitTbl[MyPlayerId] || msg_wait_resync())
 			break;
 		NetClose();
-#ifdef DAMNATION_S1_BRIDGE
+#ifdef DAMNATION_DEBUG_BRIDGE
 		if (HeadlessMode) return false;
 #endif
 		gbSelectProvider = false;
@@ -972,6 +983,7 @@ bool NetInit(bool bSinglePlayer)
 		    FormatGameSeed(sgGameInitInfo.gameSeed));
 	}
 
+	RegisterHirelingNetHooks();
 	AsyncNetInitialize();
 	return true;
 }
@@ -1004,6 +1016,8 @@ void recv_plrinfo(Player &player, const TCmdPlrInfoHdr &header, bool recv)
 	}
 	sgwPackPlrOffsetTbl[pnum] = 0;
 
+	// A human takes this slot: a hireling in it moves or waits at the tavern first.
+	AsyncNetHostActorYieldSlot(pnum);
 	PlayerLeftMsg(player, false);
 	if (!UnPackNetPlayer(packedPlayer, player)) {
 		player = {};

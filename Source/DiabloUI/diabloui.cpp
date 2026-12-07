@@ -29,6 +29,7 @@
 #include "DiabloUI/ui_flags.hpp"
 #include "DiabloUI/ui_item.h"
 #include "appfat.h"
+#include "awaken_bridge.hpp"
 #include "controls/control_mode.hpp"
 #include "controls/controller.h"
 #include "controls/input.h"
@@ -940,6 +941,7 @@ void UiPollAndRender(std::optional<tl::function_ref<bool(SDL_Event &)>> eventHan
 #ifdef DEVILUTIONX_TRAINER
 	TrainerSocketPoll();
 #endif
+	awaken_bridge::Poll();
 	SDL_Event event;
 	while (PollEvent(&event)) {
 		if (eventHandler && (*eventHandler)(event))

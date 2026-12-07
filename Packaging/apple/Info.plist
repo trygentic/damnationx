@@ -76,16 +76,5 @@
 	</dict>
 	<key>CFBundleAllowMixedLocalizations</key>
 	<true/>
-	<key>CFBundleURLTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleURLName</key>
-			<string>DamnationX lobby game</string>
-			<key>CFBundleURLSchemes</key>
-			<array>
-				<string>damnationx</string>
-			</array>
-		</dict>
-	</array>
 </dict>
 </plist>

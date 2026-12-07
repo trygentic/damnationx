@@ -17,6 +17,15 @@ inline constexpr unsigned SurvivorsPassiveMaxRank = 5;
 
 inline constexpr unsigned SurvivorsArsenalFirstFallback = SurvivorsWeaponCount + SurvivorsPassiveCount;
 inline constexpr unsigned SurvivorsArsenalInvalidOffer = SurvivorsArsenalFirstFallback + 3;
+// Weapons aim and fly only this far (walking tiles), so nothing is hit from
+// beyond the fixed Survivors camera. ponytail: one radius for every weapon.
+inline constexpr int SurvivorsArsenalRangeTiles = 11;
+// Lifetime that carries a projectile moving speedFixed16 (1/65536 screen px
+// per tick) about the arsenal range, at ~48 screen px per walking tile.
+constexpr int SurvivorsProjectileRangeTicks(long long speedFixed16)
+{
+	return speedFixed16 <= 0 ? 0x7fffffff : static_cast<int>(SurvivorsArsenalRangeTiles * 48LL * 65536 / speedFixed16) + 1;
+}
 
 struct SurvivorsArsenalSnapshot {
 	std::array<unsigned, SurvivorsWeaponCount> ranks { };

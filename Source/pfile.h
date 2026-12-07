@@ -122,6 +122,8 @@ HeroCompareResult pfile_compare_hero_demo(int demo, bool logDetails);
 #endif
 
 void sfile_write_stash();
+bool pfile_has_saved_game(uint32_t saveNum);
+
 bool pfile_ui_set_hero_infos(bool (*uiAddHeroInfo)(_uiheroinfo *));
 void pfile_ui_set_class_stats(HeroClass playerClass, _uidefaultstats *classStats);
 uint32_t pfile_ui_get_first_unused_save_num();

@@ -50,6 +50,7 @@ struct SpriteKeyHash {
 
 struct Rect {
 	int x, y, w, h;
+	int opaqueBottom = 0; // exclusive, relative to the frame's top
 };
 
 struct Atlas {
@@ -117,7 +118,7 @@ uint64_t LogicalPaletteHash()
 }
 
 /** Decodes a CLX frame into the atlas at `rect` (1 px transparent border), bottom-up rows as CLX stores them. */
-void Decode(ClxSprite sprite, const uint8_t *trn, const Rect &rect)
+void Decode(ClxSprite sprite, const uint8_t *trn, Rect &rect)
 {
 	const uint32_t w = sprite.width();
 	const uint32_t h = sprite.height();
@@ -132,6 +133,7 @@ void Decode(ClxSprite sprite, const uint8_t *trn, const Rect &rect)
 			index = trn[index];
 		if (index == 0)
 			return; // transparent (shadow index)
+		rect.opaqueBottom = std::max(rect.opaqueBottom, static_cast<int>(h - y));
 		const SDL_Color &c = logical_palette[index];
 		const size_t o = ((static_cast<size_t>(rect.y) + h - y) * AtlasSize + rect.x + px + 1) * 4;
 		TheAtlas.rgba[o + 0] = c.r;
@@ -369,7 +371,12 @@ const HostEntityArt &BuildEntityArt(bool inGame)
 			sprite.width = source.sprite.width();
 			sprite.height = source.sprite.height();
 			sprite.anchorX = static_cast<int16_t>(sprite.width / 2);
-			sprite.anchorY = static_cast<int16_t>(static_cast<int>(sprite.height) - 16);
+			int anchorY = static_cast<int>(sprite.height) - 16;
+			// Pickup art is drawn below the tile centre in the isometric view.
+			// Lift only the part that would be buried in the 3D floor.
+			if (static_cast<HostEntityKind>(source.entityId >> 24) == HostEntityKind::Item && rect.opaqueBottom > 0)
+				anchorY = std::max(anchorY, rect.opaqueBottom + 1);
+			sprite.anchorY = static_cast<int16_t>(anchorY);
 			Sprites.push_back(sprite);
 		}
 		for (const HostEntity &entity : SnapshotEntities()) {

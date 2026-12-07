@@ -97,11 +97,21 @@ bool IsValidEntry(OptionEntryBase *pOptionEntry)
 	return HasNoneOf(flags, OptionEntryFlags::Invisible | (gbIsHellfire ? OptionEntryFlags::OnlyDiablo : OptionEntryFlags::OnlyHellfire));
 }
 
+/** A boolean option that can't be changed (OptionEntryBoolean::Lock). */
+const OptionEntryBoolean *LockedBoolean(const OptionEntryBase &option)
+{
+	if (option.GetType() != OptionEntryType::Boolean)
+		return nullptr;
+	const auto &boolean = static_cast<const OptionEntryBoolean &>(option);
+	return boolean.IsLocked() ? &boolean : nullptr;
+}
+
 std::vector<DrawStringFormatArg> CreateDrawStringFormatArgForEntry(OptionEntryBase *pEntry)
 {
+	// A locked value is drawn dimmed; selecting it changes nothing (OptionEntryBoolean::SetValue).
 	return std::vector<DrawStringFormatArg> {
 		{ pEntry->GetName(), UiFlags::ColorUiGold },
-		{ pEntry->GetValueDescription(), UiFlags::ColorUiSilver }
+		{ pEntry->GetValueDescription(), LockedBoolean(*pEntry) != nullptr ? UiFlags::ColorUiSilverDark : UiFlags::ColorUiSilver }
 	};
 }
 
@@ -177,7 +187,10 @@ void UpdatePadEntryTimerText()
 
 void UpdateDescription(const OptionEntryBase &option)
 {
-	auto paragraphs = WordWrapString(option.GetDescription(), rectDescription.size.width, GameFont12, 1);
+	std::string text(option.GetDescription());
+	if (const OptionEntryBoolean *locked = LockedBoolean(option); locked != nullptr)
+		text = StrCat(locked->GetLockNote(), "\n", text);
+	auto paragraphs = WordWrapString(text, rectDescription.size.width, GameFont12, 1);
 	CopyUtf8(optionDescription, paragraphs, sizeof(optionDescription));
 }
 

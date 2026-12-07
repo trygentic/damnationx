@@ -4,6 +4,7 @@
  * Implementation of missile functionality.
  */
 #include "missiles.h"
+#include "solo_party.h"
 #include "dvlnet/async_runtime.h"
 
 #include <algorithm>
@@ -332,8 +333,14 @@ bool MonsterMHit(const Player &player, Monster &monster, int mindam, int maxdam,
 	if (resist)
 		dam >>= 2;
 
-	if (AsyncNetOwnsPlayer(player))
+#ifdef DAMNATION_DEBUG_BRIDGE
+	const int lifeBefore = monster.hitPoints;
+#endif
+	if (AsyncNetOwnsPlayer(player) || IsAwakenSoloCompanion(player))
 		ApplyMonsterDamage(damageType, monster, dam);
+#ifdef DAMNATION_DEBUG_BRIDGE
+	TallyAwakenSoloPartyHit(player, lifeBefore - std::max(monster.hitPoints, 0), lifeBefore > 0 && monster.hasNoLife());
+#endif
 
 	if (monster.hasNoLife()) {
 		M_StartKill(monster, player);
@@ -357,7 +364,7 @@ bool MonsterMHit(const Player &player, Monster &monster, int mindam, int maxdam,
 
 bool Plr2PlrMHit(const Player &player, Player &target, int mindam, int maxdam, int dist, MissileID mtype, DamageType damageType, bool shift, bool *blocked)
 {
-	if (sgGameInitInfo.bFriendlyFire == 0 && player.friendlyMode)
+	if (!gbIsMultiplayer || (sgGameInitInfo.bFriendlyFire == 0 && player.friendlyMode))
 		return false;
 
 	*blocked = false;
@@ -1189,7 +1196,7 @@ bool PlayerMHit(Player &player, Monster *monster, int dist, int mind, int maxd, 
 
 	if (resper > 0) {
 		dam -= dam * resper / 100;
-		if (AsyncNetOwnsPlayer(player)) {
+		if (AsyncNetOwnsPlayer(player) || IsAwakenSoloCompanion(player)) {
 			ApplyPlrDamage(damageType, player, 0, 0, dam, deathReason);
 		}
 
@@ -1199,7 +1206,7 @@ bool PlayerMHit(Player &player, Monster *monster, int dist, int mind, int maxd, 
 		return true;
 	}
 
-	if (AsyncNetOwnsPlayer(player)) {
+	if (AsyncNetOwnsPlayer(player) || IsAwakenSoloCompanion(player)) {
 		ApplyPlrDamage(damageType, player, 0, 0, dam, deathReason);
 	}
 

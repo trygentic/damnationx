@@ -1,5 +1,6 @@
 //! Native launcher. Asset work runs outside egui; the web frontend stays independent.
 use crate::assets::{self, AssetCandidates, AssetPaths, AssetReadiness, AssetStatus, CachePaths};
+use crate::companion_pilot::{self, CompanionPilot};
 use crate::d2r_cache;
 use crate::jobs::{
     D2rImportRequest, D2rSoundImportRequest, JobEvent, JobHandle, JobOutcome, JobRequest,
@@ -17,6 +18,16 @@ const IVORY: egui::Color32 = egui::Color32::from_rgb(227, 218, 196);
 const MUTED: egui::Color32 = egui::Color32::from_rgb(155, 153, 144);
 const GREEN: egui::Color32 = egui::Color32::from_rgb(132, 185, 152);
 const ERROR: egui::Color32 = egui::Color32::from_rgb(236, 145, 129);
+/// Printed by --help, and read from this binary by the Unrest launcher's packager
+/// (unrest-launcher/scripts/release/package-damnationx.ts): settings, saves, imports
+/// and HD packs live in per-user folders, and a launcher in a release folder uses the
+/// game and importer beside it, never ones remembered from another release folder.
+const UNREST_CONTRACT: &str = "unrest-contract generation-relative-resources-v1";
+/// Also printed by --help: this launcher takes `--join GAME_ID`, which Unrest's lobby uses.
+const UNREST_JOIN_CONTRACT: &str = "unrest-contract join-v1";
+/// Also printed by --help: this launcher takes `--unrest-launch=FILE` (src/unrest_launch.rs).
+/// Older launchers exit on that unknown option, so Unrest passes it only when it finds this.
+const UNREST_LAUNCH_CONTRACT: &str = "unrest-contract launch-token-v1";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 enum Runtime {
@@ -53,6 +64,25 @@ impl SoundPack {
     }
 }
 
+/// Who decides how the companions carry out their orders. Awaken opens the game's local
+/// companion bridge; the built-in AI still plays them whenever Awaken is not connected.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CompanionAi {
+    BuiltIn,
+    #[default]
+    Awaken,
+}
+
+impl CompanionAi {
+    fn label(self) -> &'static str {
+        match self {
+            Self::BuiltIn => "Built-in",
+            Self::Awaken => "Awaken",
+        }
+    }
+}
+
 /// Bump to make every player's next launch clear the D2R import and convert it again,
 /// for converter changes an old import cannot pick up (generation 1: GPU-compressed
 /// textures and runtime lower-detail models).
@@ -82,6 +112,12 @@ struct Settings {
     rt_quality: String,
     sound_pack: SoundPack,
     legacy_options: String,
+    /// Survivors' Rogue and Sorcerer in single player (Ctrl+click gives them orders). Voice brings them too. The
+    /// campaign does not use it: its companions are hired at Ogden's tavern.
+    companions: bool,
+    companion_voice: bool,
+    companion_ai: CompanionAi,
+    voice_microphone: Option<String>,
     /// The last [`FORCED_REIMPORT`] generation this player's import was refreshed for.
     reimport_generation: u32,
 }
@@ -107,6 +143,10 @@ impl Default for Settings {
             rt: false,
             rt_quality: "low".into(),
             sound_pack: SoundPack::Original,
+            companions: false,
+            companion_voice: false,
+            companion_ai: CompanionAi::Awaken,
+            voice_microphone: None,
             legacy_options: Launcher::defaults().text(),
             reimport_generation: 0,
         }
@@ -122,6 +162,18 @@ impl Settings {
             d2r_dir: self.d2r_dir.clone(),
             sound_mods: None,
         }
+    }
+
+    /// `DX_COMPANION_AI` for the game: Awaken in the 3D game. It plays the companions the campaign hires in game too,
+    /// so it does not wait for the Survivors toggle.
+    fn companion_ai_env(&self) -> Option<&'static str> {
+        (self.runtime == Runtime::Toxoid && self.companion_ai == CompanionAi::Awaken).then_some("awaken")
+    }
+
+    /// The Awaken pilot to start with the game: when Awaken plays the companions and the
+    /// Unrest launcher named an installed one.
+    fn pilot<'a>(&self, installed: Option<&'a Path>) -> Option<&'a Path> {
+        self.companion_ai_env().and(installed)
     }
 
     fn sanitized(mut self) -> Self {
@@ -146,12 +198,38 @@ struct Cli {
     help: bool,
     trainer: Option<PathBuf>,
     import_d2r_sounds: Option<PathBuf>,
+    join: Option<String>,
+    /// `--unrest-launch=FILE`: the token the Unrest launcher started this launcher with.
+    unrest_launch: Option<PathBuf>,
+}
+
+/// What a Play adds after the game's own arguments: the lobby game to join (the
+/// same link a browser or Discord would open), or else the last single-player
+/// save to resume. Never both: a join starts a multiplayer game.
+fn session_args(join: Option<&str>, resume_last: bool) -> Vec<String> {
+    match join {
+        Some(id) => vec![format!("damnationx://join/{id}")],
+        None if resume_last => vec!["--host-resume-last".into()],
+        None => Vec::new(),
+    }
+}
+
+/// A public lobby game id: 64 lowercase hex digits, as the lobby and the game use.
+fn lobby_game_id(id: &str) -> bool {
+    id.len() == 64
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn cli(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
     let mut result = Cli::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
+        if let Some(path) = crate::unrest_launch::path_in(&arg) {
+            result.unrest_launch = Some(path);
+            continue;
+        }
         match arg.to_str() {
             Some("--help" | "-h") => result.help = true,
             Some("--game") => {
@@ -168,6 +246,10 @@ fn cli(args: impl IntoIterator<Item = OsString>) -> Result<Cli, String> {
                     _ => return Err("--page needs library, options or sounds".into()),
                 };
             }
+            Some("--join") => match args.next().as_deref().and_then(OsStr::to_str) {
+                Some(id) if lobby_game_id(id) => result.join = Some(id.to_owned()),
+                _ => return Err("--join needs a 64-character lobby game id".into()),
+            },
             Some("--import-d2r-sounds") => {
                 result.import_d2r_sounds = Some(
                     args.next()
@@ -243,6 +325,44 @@ fn nearby_game() -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// The game to start instead of the saved one: the launcher's own game when nothing is
+/// saved, the saved game is gone, or it belongs to a different release package (a
+/// PACKAGE.json beside it), as after extracting an update into a new folder. A game the
+/// player chose outside a release package is kept.
+fn replacement_game(saved: &Path, nearby: Option<PathBuf>) -> Option<PathBuf> {
+    let nearby = nearby?;
+    if saved.as_os_str().is_empty() || !game_executable(saved).is_file() {
+        return Some(nearby);
+    }
+    let package = |game: &Path| {
+        let dir = game_executable(game)
+            .canonicalize()
+            .ok()?
+            .parent()?
+            .to_path_buf();
+        dir.join("PACKAGE.json").is_file().then_some(dir)
+    };
+    match (package(saved), package(&nearby)) {
+        (Some(old), Some(own)) if old != own => Some(nearby),
+        _ => None,
+    }
+}
+
+/// Whether a saved importer belongs to another release package than this launcher's
+/// folder (PACKAGE.json in it or up to two folders above, as for an older release's
+/// `resources/d2r-import`). Such a selection is dropped so the importer beside this
+/// launcher is found instead. One the player chose outside a release package is kept.
+fn importer_from_other_release(saved: &Path, own: Option<&Path>) -> bool {
+    let package = |path: &Path| {
+        let path = path.canonicalize().ok()?;
+        path.ancestors()
+            .take(3)
+            .find(|dir| dir.join("PACKAGE.json").is_file())
+            .map(Path::to_path_buf)
+    };
+    matches!((package(saved), own.and_then(package)), (Some(saved), Some(own)) if saved != own)
 }
 
 fn load_settings(path: &Path, old_path: Option<&Path>) -> (Settings, Option<String>) {
@@ -363,6 +483,31 @@ fn import_sounds_without_window(request: D2rSoundImportRequest) -> Result<(), St
         }
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+struct MicrophoneScan {
+    game: PathBuf,
+    result: mpsc::Receiver<Result<Vec<String>, String>>,
+}
+
+fn scan_microphones(game: &Path) -> Result<Vec<String>, String> {
+    let mut command = std::process::Command::new(game);
+    command.arg("--list-voice-microphones");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    let output = command.output().map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        return Err(if error.trim().is_empty() {
+            "The selected host could not list microphones.".into()
+        } else {
+            error.trim().to_owned()
+        });
+    }
+    serde_json::from_slice(&output.stdout).map_err(|_| "Select a Toxoid host with microphone support.".into())
 }
 
 #[derive(Debug)]
@@ -577,9 +722,19 @@ struct DesktopLauncher {
     confirm_clear: bool,
     game_process: Option<std::process::Child>,
     game_log: Option<PathBuf>,
+    /// From `DX_AWAKEN_PILOT`: the pilot installed with Awaken, set by the Unrest launcher.
+    awaken_pilot: Option<PathBuf>,
+    /// The pilot running beside the game; dropping it stops it.
+    pilot: Option<CompanionPilot>,
+    /// The token handed to the running game; removed when it exits if the game left it.
+    game_token: Option<PathBuf>,
+    microphone_scan: Option<MicrophoneScan>,
+    microphones: Option<(PathBuf, Result<Vec<String>, String>)>,
     /// Choices to put back once a forced re-import finishes: clearing and importing
     /// reset them.
     forced_restore: Option<(bool, bool, bool, SoundPack)>,
+    /// From `--join`: the next Play joins this public lobby game.
+    join: Option<String>,
     #[cfg(feature = "trainer")]
     trainer: Option<PathBuf>,
 }
@@ -620,7 +775,15 @@ impl DesktopLauncher {
             confirm_clear: false,
             game_process: None,
             game_log: None,
+            awaken_pilot: companion_pilot::pilot_from(
+                std::env::var_os(companion_pilot::PILOT_ENV).as_deref(),
+            ),
+            pilot: None,
+            game_token: None,
+            microphone_scan: None,
+            microphones: None,
             forced_restore: None,
+            join: None,
             #[cfg(feature = "trainer")]
             trainer: _trainer,
         };
@@ -746,9 +909,16 @@ impl DesktopLauncher {
 
     fn poll(&mut self) {
         if let Some(child) = &mut self.game_process {
-            match child.try_wait() {
+            let state = child.try_wait();
+            if !matches!(state, Ok(None)) {
+                if let Some(token) = self.game_token.take() {
+                    let _ = std::fs::remove_file(token);
+                }
+            }
+            match state {
                 Ok(Some(status)) => {
                     self.game_process = None;
+                    self.pilot = None;
                     if !status.success() {
                         let log = self
                             .game_log
@@ -760,9 +930,18 @@ impl DesktopLauncher {
                         self.notice = Some((false, "Game closed.".into()));
                     }
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    if let Some(Err(error)) = self.pilot.as_mut().map(CompanionPilot::poll) {
+                        self.pilot = None;
+                        self.notice = Some((
+                            true,
+                            format!("Awaken stopped ({error}). The built-in AI plays your companions."),
+                        ));
+                    }
+                }
                 Err(error) => {
                     self.game_process = None;
+                    self.pilot = None;
                     self.notice =
                         Some((true, format!("Could not check the game process: {error}")));
                 }
@@ -1084,7 +1263,7 @@ impl DesktopLauncher {
         }
     }
 
-    fn play(&mut self) {
+    fn play(&mut self, resume_last: bool) {
         if self.settings.paths() != self.requested_paths {
             self.refresh();
             return;
@@ -1100,8 +1279,42 @@ impl DesktopLauncher {
             }
         };
         self.persist();
+        // With Unrest required, the game starts only with a fresh token from here.
+        let token = if crate::unrest_launch::required() {
+            match crate::unrest_launch::write_token(&std::env::temp_dir()) {
+                Ok(path) => Some(path),
+                Err(e) => {
+                    self.notice = Some((true, format!("Could not prepare the game start: {e}")));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let mut command = std::process::Command::new(&plan.game);
+        if let Some(token) = &token {
+            command.arg(crate::unrest_launch::arg_for(token));
+        }
         command.args(&plan.args);
+        command.args(session_args(
+            self.join.as_deref(),
+            resume_last && self.settings.runtime == Runtime::Toxoid,
+        ));
+        command.env_remove("DX_VOICE_MICROPHONE");
+        command.env_remove("DX_AWAKEN_SOLO_PARTY");
+        let toxoid = self.settings.runtime == Runtime::Toxoid;
+        if toxoid && (self.settings.companions || self.settings.companion_voice) {
+            command.env("DX_AWAKEN_SOLO_PARTY", "1");
+        }
+        command.env_remove("DX_COMPANION_AI");
+        if let Some(ai) = self.settings.companion_ai_env() {
+            command.env("DX_COMPANION_AI", ai);
+        }
+        if toxoid && self.settings.companion_voice {
+            if let Some(name) = &self.settings.voice_microphone {
+                command.env("DX_VOICE_MICROPHONE", name);
+            }
+        }
         if self.settings.runtime == Runtime::Toxoid {
             if let Some(parent) = plan.game.parent() {
                 for candidate in [
@@ -1133,13 +1346,32 @@ impl DesktopLauncher {
         }
         match command.spawn() {
             Ok(child) => {
-                if self.settings.runtime == Runtime::Classic {
-                    crate::register_url_scheme(&plan.game);
-                }
+                // Used once the game has started: a failed start keeps it for the next Play.
+                self.join = None;
                 self.game_process = Some(child);
+                self.game_token = token;
                 self.notice = Some((false, "Game running.".into()));
+                self.pilot = None;
+                if let Some(program) = self.settings.pilot(self.awaken_pilot.as_deref()) {
+                    let port = companion_pilot::bridge_port(
+                        std::env::var_os(companion_pilot::BRIDGE_PORT_ENV).as_deref(),
+                    );
+                    let log = self.paths.config_dir.join("awaken-pilot.log");
+                    match CompanionPilot::start(program, port, log) {
+                        Ok(pilot) => self.pilot = Some(pilot),
+                        Err(error) => {
+                            self.notice = Some((
+                                true,
+                                format!("Game running, but Awaken could not start ({error}). The built-in AI plays your companions."),
+                            ))
+                        }
+                    }
+                }
             }
             Err(e) => {
+                if let Some(token) = token {
+                    let _ = std::fs::remove_file(token);
+                }
                 let hint = if cfg!(windows) && e.raw_os_error() == Some(740) {
                     " Windows requires administrator permission for this executable. Remove its 'Run this program as an administrator' compatibility setting, or start the launcher with the same permission."
                 } else {
@@ -1463,6 +1695,90 @@ impl DesktopLauncher {
         ui.weak("Imported locally from your installed game. Sound import does not require graphics conversion.");
     }
 
+    fn microphone_options(&mut self, ui: &mut egui::Ui) {
+        ui.weak("In the campaign, hire companions at Ogden's tavern. Ctrl+click gives them orders.");
+        ui.checkbox(&mut self.settings.companions, "Bring companions to Survivors");
+        ui.checkbox(&mut self.settings.companion_voice, "Enable companion voice (F4)");
+        ui.horizontal(|ui| {
+            ui.label("Companion AI");
+            egui::ComboBox::from_id_salt("companion_ai")
+                .selected_text(self.settings.companion_ai.label())
+                .show_ui(ui, |ui| {
+                    for ai in [CompanionAi::Awaken, CompanionAi::BuiltIn] {
+                        ui.selectable_value(&mut self.settings.companion_ai, ai, ai.label());
+                    }
+                });
+        });
+        if self.settings.companion_ai == CompanionAi::Awaken {
+            ui.weak(if self.awaken_pilot.is_some() {
+                "Awaken starts with the game and plays your companions once it connects. Until then, and if it stops, the built-in AI does."
+            } else {
+                "To have Awaken play your companions, install Awaken in the Unrest launcher and start DamnationX from there. Until then, the built-in AI plays them."
+            });
+        }
+        if !self.settings.companion_voice {
+            return;
+        }
+        let game = game_executable(&self.settings.game);
+        if !game.is_file() {
+            ui.label("Choose a Toxoid game executable to list microphones.");
+            return;
+        }
+        if let Some(scan) = &self.microphone_scan {
+            match scan.result.try_recv() {
+                Ok(result) => {
+                    self.microphones = Some((scan.game.clone(), result));
+                    self.microphone_scan = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.microphones = Some((scan.game.clone(), Err("Microphone scan stopped.".into())));
+                    self.microphone_scan = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        let cached = self.microphones.as_ref().filter(|(scanned, _)| *scanned == game);
+        let refresh = ui.button("Refresh microphones").clicked();
+        if self.microphone_scan.is_none() && (refresh || cached.is_none()) {
+            let (tx, result) = mpsc::channel();
+            let selected_game = game.clone();
+            let ctx = ui.ctx().clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(scan_microphones(&selected_game));
+                ctx.request_repaint();
+            });
+            self.microphone_scan = Some(MicrophoneScan { game, result });
+        }
+        let names = match cached.map(|(_, result)| result) {
+            Some(Ok(names)) => names.as_slice(),
+            Some(Err(error)) => {
+                ui.weak(error);
+                &[]
+            }
+            None => &[],
+        };
+        if self.microphone_scan.is_some() {
+            ui.weak("Checking recording devices…");
+        }
+        let selected = &mut self.settings.voice_microphone;
+        ui.horizontal(|ui| {
+            ui.label("Microphone");
+            egui::ComboBox::from_id_salt("voice_microphone")
+                .selected_text(selected.as_deref().unwrap_or("System default"))
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(selected, None, "System default");
+                    for name in names {
+                        ui.selectable_value(selected, Some(name.clone()), name);
+                    }
+                });
+        });
+        if selected.as_ref().is_some_and(|name| !names.contains(name))
+            && self.microphone_scan.is_none()
+        {
+            ui.weak("The saved microphone is unavailable. Reconnect it or choose another.");
+        }
+    }
+
     fn options(&mut self, ui: &mut egui::Ui) {
         let idle = self.job.is_none();
         ui.add_enabled_ui(idle, |ui| {
@@ -1502,6 +1818,9 @@ impl DesktopLauncher {
                     }
                 }
             });
+            if self.settings.runtime == Runtime::Toxoid {
+                self.microphone_options(ui);
+            }
             ui.horizontal(|ui| {
                 ui.label("Resolution");
                 egui::ComboBox::from_id_salt("native_resolution")
@@ -1762,7 +2081,14 @@ impl eframe::App for DesktopLauncher {
                 let can_play=self.job.is_none() && self.game_process.is_none() && plan.as_ref().is_some_and(|r|r.is_ok());
                 ui.horizontal(|ui| {
                     let response=ui.add_enabled(can_play,egui::Button::new(egui::RichText::new("PLAY").size(22.0).strong().color(GOLD)).min_size(egui::vec2(200.0,48.0)));
-                    if response.clicked() {self.play();}
+                    if response.clicked() {self.play(false);}
+                    if self.settings.runtime == Runtime::Toxoid {
+                        // A pending lobby join starts a multiplayer game, never a single-player save.
+                        let resume = ui.add_enabled(can_play && self.join.is_none(), egui::Button::new("Resume Save").min_size(egui::vec2(124.0, 48.0)))
+                            .on_hover_text("Load the last single-player save")
+                            .on_disabled_hover_text(if self.join.is_some() {"Press Play to join the lobby game"} else {"Load the last single-player save"});
+                        if resume.clicked() { self.play(true); }
+                    }
                     ui.vertical(|ui| {
                         ui.label(if can_play {"Ready to enter Tristram"} else if self.game_process.is_some() {"Game is running"} else if self.job.is_some() {"Finish or cancel setup before playing"} else {"Setup needs attention"});
                         if let Some(Err(error))=plan {ui.label(egui::RichText::new(error).small().color(MUTED));}
@@ -1792,8 +2118,74 @@ impl eframe::App for DesktopLauncher {
         if let Some(job) = &self.job {
             job.cancel();
         }
+        // The game keeps running; Awaken's pilot does not outlive the launcher.
+        self.pilot = None;
         self.persist();
     }
+}
+
+/// Opens a web page in the default browser (best effort).
+fn open_in_browser(url: &str) {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else if cfg!(windows) {
+        "explorer"
+    } else {
+        "xdg-open"
+    };
+    let _ = std::process::Command::new(program).arg(url).spawn();
+}
+
+/// The window a build that requires Unrest shows when it was not started by Unrest.
+struct StartFromUnrest;
+
+impl eframe::App for StartFromUnrest {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        egui::CentralPanel::default().show(ui, |ui| {
+            ui.add_space(8.0);
+            ui.label(
+                egui::RichText::new("DAMNATIONX")
+                    .size(26.0)
+                    .strong()
+                    .color(GOLD),
+            );
+            ui.add_space(14.0);
+            ui.label(crate::unrest_launch::MESSAGE);
+            ui.add_space(18.0);
+            ui.horizontal(|ui| {
+                let download =
+                    egui::Button::new(egui::RichText::new("Download Unrest").strong().color(GOLD))
+                        .min_size(egui::vec2(170.0, 40.0));
+                if ui.add(download).clicked() {
+                    open_in_browser(crate::unrest_launch::DOWNLOAD_URL);
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                if ui
+                    .add(egui::Button::new("Quit").min_size(egui::vec2(90.0, 40.0)))
+                    .clicked()
+                {
+                    ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            });
+        });
+    }
+}
+
+fn start_from_unrest() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([520.0, 210.0])
+            .with_resizable(false),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "DamnationX",
+        options,
+        Box::new(|cc| {
+            style(&cc.egui_ctx);
+            Ok(Box::new(StartFromUnrest))
+        }),
+    )
 }
 
 pub fn run() -> eframe::Result {
@@ -1805,8 +2197,22 @@ pub fn run() -> eframe::Result {
         }
     };
     if args.help {
-        println!("DamnationX Launcher\n\nlauncher [path/to/game] [--game PATH] [--settings FILE] [--page library|options|sounds]\nlauncher --game PATH --import-d2r-sounds OWNED_D2R_FOLDER [--settings FILE]\n\nImports owned HD packs, D2R art and D2R sound packs before starting the game.\nThe sound import command opens no window and selects Remastered only after validation.\nWindows, macOS and Linux desktop; the browser frontend uses its File Manager.");
+        println!("DamnationX Launcher\n\nlauncher [path/to/game] [--game PATH] [--settings FILE] [--page library|options|sounds] [--join GAME_ID] [--unrest-launch=FILE]\nlauncher --game PATH --import-d2r-sounds OWNED_D2R_FOLDER [--settings FILE]\n\nImports owned HD packs, D2R art and D2R sound packs before starting the game.\nThe sound import command opens no window and selects Remastered only after validation.\nWindows, macOS and Linux desktop; the browser frontend uses its File Manager.\n--join opens the launcher ready to join that public lobby game when you press Play.\n--unrest-launch is the start token from the Unrest launcher{}.\n\n{UNREST_CONTRACT}\n{UNREST_JOIN_CONTRACT}\n{UNREST_LAUNCH_CONTRACT}", if crate::unrest_launch::required() { ", which this build requires" } else { "" });
         return Ok(());
+    }
+    // Unrest's token is taken whenever it is given, so a valid one never lingers.
+    let from_unrest = args
+        .unrest_launch
+        .as_deref()
+        .is_some_and(|path| crate::unrest_launch::accept(path).is_ok());
+    // The unattended sound import opens no window and starts no game.
+    if crate::unrest_launch::required() && !from_unrest && args.import_d2r_sounds.is_none() {
+        eprintln!(
+            "{} {}",
+            crate::unrest_launch::MESSAGE,
+            crate::unrest_launch::DOWNLOAD_URL
+        );
+        return start_from_unrest();
     }
     let paths = match CachePaths::for_user() {
         Ok(paths) => paths,
@@ -1815,24 +2221,46 @@ pub fn run() -> eframe::Result {
             std::process::exit(2);
         }
     };
-    let settings_path = args
-        .settings
-        .unwrap_or_else(|| paths.config_dir.join("settings.json"));
+    let voice_pilot = cfg!(target_os = "macos")
+        && std::env::current_exe().ok().is_some_and(|exe| {
+            exe.with_file_name("../Resources/VoicePilot").is_file()
+        });
+    let settings_path = args.settings.unwrap_or_else(|| {
+        paths.config_dir.join(if voice_pilot {
+            "settings-voice-pilot.json"
+        } else {
+            "settings.json"
+        })
+    });
     let old = std::env::current_exe()
         .ok()
         .map(|p| p.with_file_name("launcher-settings.txt"));
     let (mut settings, notice) = load_settings(&settings_path, old.as_deref());
-    if let Some(game) = args.game.or_else(|| {
-        settings
-            .game
-            .as_os_str()
-            .is_empty()
-            .then(nearby_game)
-            .flatten()
-    }) {
+    if voice_pilot && !settings_path.exists() {
+        settings.companion_voice = true;
+    }
+    let selected_game = args.game.or_else(|| {
+        let nearby = nearby_game();
+        if voice_pilot {
+            nearby
+        } else {
+            replacement_game(&settings.game, nearby)
+        }
+    });
+    if let Some(game) = selected_game {
         let game = game_executable(&game);
         settings.runtime = runtime_for(&game);
         settings.game = game;
+    }
+    let own = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    if settings
+        .importer
+        .as_deref()
+        .is_some_and(|saved| importer_from_other_release(saved, own.as_deref()))
+    {
+        settings.importer = None;
     }
     if let Some(source) = args.import_d2r_sounds {
         let result = sound_import_request(&settings, &paths, source)
@@ -1863,6 +2291,10 @@ pub fn run() -> eframe::Result {
             let mut launcher =
                 DesktopLauncher::new(settings, paths, settings_path, notice, args.trainer);
             launcher.page = args.page;
+            if let Some(id) = args.join {
+                launcher.notice = Some((false, "Press Play to join the lobby game.".into()));
+                launcher.join = Some(id);
+            }
             Ok(Box::new(launcher))
         }),
     )
@@ -1871,6 +2303,70 @@ pub fn run() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn microphone_choice_round_trips_and_old_settings_use_the_default() {
+        let old: Settings = serde_json::from_str(r#"{"runtime":"Toxoid"}"#).unwrap();
+        assert!(!old.companion_voice);
+        assert!(!old.companions);
+        assert_eq!(old.voice_microphone, None);
+
+        let settings = Settings {
+            companion_voice: true,
+            voice_microphone: Some("Microphone (USB 音声)".into()),
+            ..old
+        };
+        let round_trip: Settings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert!(round_trip.companion_voice);
+        assert_eq!(round_trip.voice_microphone, settings.voice_microphone);
+    }
+
+    #[test]
+    fn companion_ai_defaults_to_awaken_and_awaken_needs_only_the_3d_game() {
+        // Settings saved before the choice existed get the default too.
+        let old: Settings = serde_json::from_str(r#"{"runtime":"Toxoid","companions":true}"#).unwrap();
+        assert_eq!(old.companion_ai, CompanionAi::Awaken);
+        assert_eq!(Settings::default().companion_ai, CompanionAi::Awaken);
+        let built_in: Settings =
+            serde_json::from_str(r#"{"runtime":"Toxoid","companion_ai":"built_in"}"#).unwrap();
+        assert_eq!(built_in.companion_ai, CompanionAi::BuiltIn);
+        assert_eq!(built_in.companion_ai_env(), None);
+
+        let awaken = old;
+        let round_trip: Settings =
+            serde_json::from_str(&serde_json::to_string(&awaken).unwrap()).unwrap();
+        assert_eq!(round_trip.companion_ai, CompanionAi::Awaken);
+        assert_eq!(awaken.companion_ai_env(), Some("awaken"));
+        let voice_only = Settings { companions: false, companion_voice: true, ..awaken.clone() };
+        assert_eq!(voice_only.companion_ai_env(), Some("awaken"));
+        // Without the Survivors toggle the campaign's hired companions still need the bridge.
+        assert_eq!(Settings { companions: false, ..awaken.clone() }.companion_ai_env(), Some("awaken"));
+        // The classic game: nothing opens the bridge.
+        assert_eq!(Settings { runtime: Runtime::Classic, ..awaken }.companion_ai_env(), None);
+    }
+
+    #[test]
+    fn the_awaken_pilot_starts_only_when_awaken_plays_the_companions() {
+        let installed = Path::new("/Awaken/awaken-dx-hireling");
+        let awaken = Settings {
+            runtime: Runtime::Toxoid,
+            companion_ai: CompanionAi::Awaken,
+            ..Settings::default()
+        };
+        // The campaign hires its companions in game, so the Survivors toggle is not needed.
+        assert!(!awaken.companions);
+        assert_eq!(awaken.pilot(Some(installed)), Some(installed));
+        assert_eq!(Settings { companions: true, ..awaken.clone() }.pilot(Some(installed)), Some(installed));
+        // No installed pilot: nothing starts, and one started by hand can still attach.
+        assert_eq!(awaken.pilot(None), None);
+        for other in [
+            Settings { companion_ai: CompanionAi::BuiltIn, ..awaken.clone() },
+            Settings { runtime: Runtime::Classic, ..awaken.clone() },
+        ] {
+            assert_eq!(other.pilot(Some(installed)), None);
+        }
+    }
 
     fn ready(settings: &Settings, path: &Path) -> AssetReadiness {
         let status = AssetStatus {
@@ -2075,6 +2571,68 @@ mod tests {
     }
 
     #[test]
+    fn a_new_release_folder_starts_its_own_game() {
+        let temp = tempfile::tempdir().unwrap();
+        let release = |name: &str| {
+            let dir = temp.path().join(name);
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("PACKAGE.json"), b"{}").unwrap();
+            std::fs::write(dir.join("damnationx_host"), b"fixture").unwrap();
+            dir.join("damnationx_host")
+        };
+        let (old, own) = (release("beta11"), release("beta12"));
+        let custom = temp.path().join("custom_host");
+        std::fs::write(&custom, b"fixture").unwrap();
+        // Nothing saved, a missing game, or another release: use the launcher's own game.
+        assert_eq!(
+            replacement_game(Path::new(""), Some(own.clone())),
+            Some(own.clone())
+        );
+        assert_eq!(
+            replacement_game(&temp.path().join("gone"), Some(own.clone())),
+            Some(own.clone())
+        );
+        assert_eq!(replacement_game(&old, Some(own.clone())), Some(own.clone()));
+        // Its own game, or one the player picked outside a release, stays.
+        assert_eq!(replacement_game(&own, Some(own.clone())), None);
+        assert_eq!(replacement_game(&custom, Some(own.clone())), None);
+        assert_eq!(replacement_game(&old, None), None);
+    }
+
+    #[test]
+    fn a_new_release_folder_drops_an_older_releases_importer() {
+        let temp = tempfile::tempdir().unwrap();
+        let release = |name: &str| {
+            let dir = temp.path().join(name);
+            std::fs::create_dir_all(dir.join("resources/d2r-import")).unwrap();
+            std::fs::write(dir.join("PACKAGE.json"), b"{}").unwrap();
+            dir
+        };
+        let (old, own) = (release("beta12"), release("beta13"));
+        let custom = temp.path().join("tools/d2r-import");
+        std::fs::create_dir_all(&custom).unwrap();
+        for saved in [
+            old.join("resources/d2r-import"),
+            old.join("resources"),
+            old.clone(),
+        ] {
+            assert!(importer_from_other_release(&saved, Some(&own)), "{saved:?}");
+        }
+        assert!(!importer_from_other_release(
+            &own.join("resources/d2r-import"),
+            Some(&own)
+        ));
+        assert!(!importer_from_other_release(&custom, Some(&own)));
+        assert!(!importer_from_other_release(
+            &temp.path().join("gone"),
+            Some(&own)
+        ));
+        // A launcher outside a release package (a source build) keeps every choice.
+        assert!(!importer_from_other_release(&old, Some(temp.path())));
+        assert!(!importer_from_other_release(&old, None));
+    }
+
+    #[test]
     fn relative_game_paths_resolve_before_changing_child_directory() {
         let temp = tempfile::tempdir_in(".").unwrap();
         let game = PathBuf::from(".")
@@ -2154,6 +2712,60 @@ mod tests {
         std::fs::write(&path, b"{broken").unwrap();
         let (_, error) = load_settings(&path, None);
         assert!(error.is_some());
+    }
+
+    #[test]
+    fn join_takes_only_a_lobby_game_id() {
+        let id = "0123456789abcdef".repeat(4);
+        assert_eq!(
+            cli(["--join", id.as_str()].map(OsString::from))
+                .unwrap()
+                .join,
+            Some(id.clone())
+        );
+        for bad in [
+            id.to_uppercase(),
+            id[1..].to_owned(),
+            format!("{id}0"),
+            format!("damnationx://join/{id}"),
+            "--game".to_owned(),
+        ] {
+            assert!(
+                cli(["--join", bad.as_str()].map(OsString::from)).is_err(),
+                "{bad}"
+            );
+        }
+        assert!(cli([OsString::from("--join")]).is_err());
+    }
+
+    #[test]
+    fn a_join_is_never_combined_with_resuming_a_save() {
+        let id = "0123456789abcdef".repeat(4);
+        let link = format!("damnationx://join/{id}");
+        assert_eq!(session_args(Some(&id), false), vec![link.clone()]);
+        assert_eq!(session_args(Some(&id), true), vec![link]);
+        assert_eq!(
+            session_args(None, true),
+            vec!["--host-resume-last".to_owned()]
+        );
+        assert!(session_args(None, false).is_empty());
+    }
+
+    #[test]
+    fn cli_takes_the_unrest_token_beside_other_options() {
+        let id = "0123456789abcdef".repeat(4);
+        // Unrest's order: the token last, after `--join ID` when joining.
+        let token = "C:\\Users\\A B\\AppData\\Roaming\\Unrest\\products-v1\\damnationx\\.launch-tokens\\t.json";
+        let args =
+            cli(["--join", id.as_str(), &format!("--unrest-launch={token}")].map(OsString::from))
+                .unwrap();
+        assert_eq!(args.unrest_launch, Some(PathBuf::from(token)));
+        assert_eq!(args.join, Some(id));
+        assert_eq!(args.game, None);
+        let args = cli([OsString::from("--unrest-launch=/tmp/t.json")]).unwrap();
+        assert_eq!(args.unrest_launch, Some(PathBuf::from("/tmp/t.json")));
+        // Only the `=` form: a separate value would be taken for the game.
+        assert!(cli(["--unrest-launch", "/tmp/t.json"].map(OsString::from)).is_err());
     }
 
     #[test]

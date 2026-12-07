@@ -288,6 +288,8 @@ struct Player {
 	player_graphic survivorsActionGraphic = player_graphic::Attack;
 	Direction survivorsActionDirection = Direction::South;
 	bool survivorsActionActive = false;
+	/** @brief Game ticks a walking hunter shows its run cycle before another attack overlay may start. */
+	uint8_t survivorsActionRest = 0;
 	/** @brief Counts overlay starts, so the co-op authority can tell clients about new ones. */
 	uint8_t survivorsActionSerial = 0;
 	/**

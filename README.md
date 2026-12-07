@@ -2,32 +2,38 @@
 
 DamnationX is a build of [DevilutionX](https://github.com/diasurgical/devilutionX) with optional HD art, a native 3D runtime, an online lobby and sound packs imported from your own copy of Diablo II or Diablo II: Resurrected.
 
-Download the game from [Releases](https://github.com/trygentic/damnationx/releases), or play the browser build at [damnationx.net](https://damnationx.net). You must supply your own Diablo game data.
+Install the desktop game with the [Unrest launcher](https://www.unrest.ai/download), or play the browser build at [damnationx.net](https://damnationx.net). You must supply your own Diablo game data.
 
-## Beta 9
+## Beta 13
 
-[Beta 9 is available](https://github.com/trygentic/damnationx/releases/tag/v1.6.0-beta.9). It adds Survivors Mode, a five-act co-op mode with a rolling world, encircling monster rings, automatic attacks and its own hero progression. New multiplayer rooms use host-authoritative networking, so the host keeps playing while another player is slow or disconnected. Everyone in a room should use the same release.
+[Beta 13](https://github.com/trygentic/damnationx/releases/tag/v1.6.0-beta.13) lets you hire companions. Talk to Ogden in the tavern to hire a Warrior, Rogue or Sorcerer, up to two at a time. They follow you into the dungeon, fight, drink potions when hurt, and take orders with Ctrl+click. In multiplayer the host runs everyone's companions. Companion AI is set to Awaken by default: with the Awaken app installed from Unrest (a separate beta, under its own license, see [trygentic/awaken](https://github.com/trygentic/awaken)), Awaken drives the companions. Without it, or with the setting on Built-in, the game's built-in behaviour does.
 
-The native game has a new main menu and intro, a first-run brightness calibration screen, and controller mapping in its options. D2R imports accept Steam installs as well as Battle.net, and no longer need Python. Tristram's D2R buildings keep their brown and green colors at night, and town shadows no longer switch on and off while walking.
+From this release the desktop game starts from the Unrest launcher. The DamnationX launcher and the game check for a short-lived file that Unrest writes when you press Play there. Started any other way, they show a message with a link to the Unrest download and quit. The browser build is not affected.
+
+The desktop HD view now draws the 3D hero, and Survivors Mode has fixes from playtests. The release notes list the rest.
 
 The native game supports 3D, Classic and HD 2D rendering. Its Toxoid engine ships as compiled code with a license notice. This repository contains the game core and launcher; it does not contain the proprietary engine implementation.
 
-The browser download uses a separate C++ WASM/WebGPU renderer. It supports local HD packs and D2R sound imports, but it does not run the native engine. The hosted site also offers 3D Resurrect, a browser build of the native engine that can convert D2R art from a locally selected install. Android remains on beta 7.
+The browser download uses a separate C++ WASM/WebGPU renderer. It supports local HD packs and D2R sound imports, but it does not run the native engine. The hosted site also offers a 3D mode, a browser build of the native engine that can convert D2R art from a locally selected install. Android remains on beta 7.
 
 ## Install the desktop game
 
-The table below lists the beta 9 downloads. Each desktop download contains the game and launcher. Extract the complete archive into a writable folder and keep its files together.
+1. Download Unrest from [unrest.ai/download](https://www.unrest.ai/download) and install it. You need Unrest 0.1.5 or later.
+2. Open Unrest, accept its terms, and install DamnationX from the list of games.
+3. Press Play in Unrest. The DamnationX launcher opens. Select your Diablo data folder, import any optional art or sound packs, then press Play.
 
-| Platform | Package | Requirements |
-| --- | --- | --- |
-| Windows | `damnationx-game-and-launcher-1.6.0-beta.9-windows-x64.zip` | 64-bit Windows 10 or later; Direct3D 12 or Vulkan GPU and driver |
-| Linux x64 | `damnationx-game-and-launcher-1.6.0-beta.9-linux-x64.tar.gz` | Ubuntu 24.04 or compatible; glibc 2.39 or later; X11 or Wayland; Vulkan driver |
-| Linux ARM64 | `damnationx-game-and-launcher-1.6.0-beta.9-linux-arm64.tar.gz` | The same Linux requirements on 64-bit ARM hardware |
-| macOS | `damnationx-game-and-launcher-1.6.0-beta.9-macos26.2-arm64.tar.gz` | Apple Silicon; macOS 26.2 or later |
+Unrest keeps the game up to date. An update downloads only the parts of the files that changed.
 
-Run `launcher.exe` on Windows. On Linux or macOS, open a terminal in the extracted folder and run `./launcher`. The launcher finds the neighboring game executable. Select your Diablo data folder, import any optional art or sound packs, then press Play.
+| Platform | Requirements |
+| --- | --- |
+| Windows | 64-bit Windows 10 or later; Direct3D 12 or Vulkan GPU and driver |
+| Linux x64 | Ubuntu 24.04 or compatible; glibc 2.39 or later; X11 or Wayland; Vulkan driver |
+| Linux ARM64 | The same Linux requirements on 64-bit ARM hardware |
+| macOS | Apple Silicon; macOS 26.2 or later |
 
-The macOS package is ad-hoc signed and is not notarized by Apple.
+The archives attached to a GitHub release are the files Unrest installs. Extracted by hand they will not start without Unrest.
+
+The game sends usage statistics under the Unrest terms you accepted in the launcher. [docs/privacy.md](docs/privacy.md) lists what is sent.
 
 Native ray tracing starts disabled. You can enable it on supported GPUs, select a hero model, or switch to Classic or HD 2D. Singleplayer pauses while the pause menu is open; multiplayer continues running.
 
@@ -39,11 +45,11 @@ The downloads do not include Diablo's art, music or sounds. Choose the folder co
 - Original CD: copy the file from the disc.
 - Shareware: `SPAWN.MPQ` lets you play the shareware part of Diablo.
 
-Keep your saves when updating. Extract a new release into a new folder and select the same data folder in its launcher.
+Your saves and settings are kept outside the installed game, so updates leave them alone.
 
 ## Optional art pack
 
-HD art is optional, distributed separately and not attached to GitHub releases. A compatible combined pack contains HD art, 3D props and character models. If you already have it, import the single archive; the game selects the installed models automatically. You can play with classic art without an HD pack.
+HD art is optional. The HD art pack is a benefit for Patreon members; it is distributed separately and is not attached to GitHub releases or installed by Unrest. A compatible combined pack contains HD art, 3D props and character models. If you already have it, import the single archive; the game selects the installed models automatically. You can play with classic art without an HD pack.
 
 In the desktop launcher, open Asset library, choose Import ZIP under HD art pack, and select the archive. Existing packs can be selected with Use folder. If installing by hand, preserve the archive's `hd/` folder structure.
 
@@ -55,7 +61,7 @@ Use Import installed D2R in the desktop launcher and select your owned D2R insta
 
 The desktop packages include the native importer and converter, so imports need no Python, CMake or compiler. The launcher finds Steam installs through Steam's library folders, and a Battle.net install can be selected directly. A failed or cancelled import keeps the previous playable assets and the completed conversion work for a retry.
 
-D2R art is optional and independent of the HD pack. In a browser, only 3D Resurrect on damnationx.net can run this conversion.
+D2R art is optional and independent of the HD pack. In a browser, only the 3D mode on damnationx.net can run this conversion.
 
 ## Play in a browser
 
@@ -86,7 +92,7 @@ See [docs/building.md](docs/building.md). Native C++ WebGPU builds use `-DUSE_SD
 
 ## Report a problem
 
-Open an issue with your operating system, package filename, selected art and sound options, steps to reproduce, and the error text or launcher activity log. For targeting problems, include the rendering mode and whether D2R or HD art is enabled.
+Open an issue with your operating system, the Unrest and DamnationX versions, selected art and sound options, steps to reproduce, and the error text or launcher activity log. For targeting problems, include the rendering mode and whether D2R or HD art is enabled.
 
 ## License
 

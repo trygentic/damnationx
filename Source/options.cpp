@@ -306,6 +306,7 @@ void LoadOptions()
 	ini->getUtf8Buf("Network", "Bind Address", "0.0.0.0", options.Network.szBindAddress, sizeof(options.Network.szBindAddress));
 	ini->getUtf8Buf("Network", "Previous Game ID", options.Network.szPreviousZTGame, sizeof(options.Network.szPreviousZTGame));
 	ini->getUtf8Buf("Network", "Previous Host", options.Network.szPreviousHost, sizeof(options.Network.szPreviousHost));
+	ini->getUtf8Buf("Network", "Usage Install Id", options.Network.szUsageInstallId, sizeof(options.Network.szUsageInstallId));
 
 	for (size_t i = 0; i < QuickMessages.size(); i++) {
 		const std::span<const Ini::Value> values = ini->get("NetMsg", QuickMessages[i].key);
@@ -355,6 +356,7 @@ void SaveOptions()
 	ini->set("Network", "Bind Address", options.Network.szBindAddress);
 	ini->set("Network", "Previous Game ID", options.Network.szPreviousZTGame);
 	ini->set("Network", "Previous Host", options.Network.szPreviousHost);
+	ini->set("Network", "Usage Install Id", options.Network.szUsageInstallId);
 
 	for (size_t i = 0; i < QuickMessages.size(); i++) {
 		ini->set("NetMsg", QuickMessages[i].key, options.Chat.szHotKeyMsgs[i]);
@@ -408,8 +410,19 @@ void OptionEntryBoolean::SaveToIni(std::string_view category) const
 }
 void OptionEntryBoolean::SetValue(bool newValue)
 {
+	if (IsLocked())
+		return;
 	this->value = newValue;
 	this->NotifyValueChanged();
+}
+void OptionEntryBoolean::Lock(bool lockedValue, const char *note)
+{
+	shownValue = lockedValue;
+	lockNote = note;
+}
+std::string_view OptionEntryBoolean::GetLockNote() const
+{
+	return IsLocked() ? _(lockNote) : std::string_view {};
 }
 OptionEntryType OptionEntryBoolean::GetType() const
 {
@@ -417,7 +430,7 @@ OptionEntryType OptionEntryBoolean::GetType() const
 }
 std::string_view OptionEntryBoolean::GetValueDescription() const
 {
-	return value ? _("ON") : _("OFF");
+	return (IsLocked() ? shownValue : value) ? _("ON") : _("OFF");
 }
 
 OptionEntryType OptionEntryListBase::GetType() const
@@ -1251,6 +1264,9 @@ NetworkOptions::NetworkOptions()
     : OptionCategoryBase("Network", N_("Network"), N_("Network Settings"))
     , port("Port", OptionEntryFlags::Invisible, "Port", "What network port to use.", 6112)
     , publicLobbyNoticeAccepted("Public Lobby Notice Accepted", OptionEntryFlags::Invisible, "", "", false)
+    , shareUsageStats("Share Usage Statistics", OptionEntryFlags::None, N_("Share Usage Statistics"), N_("Send anonymous play statistics (sessions, game mode, whether the Awaken ally is on, version, platform) to find and fix bugs. No names, chat or IP addresses are kept."), false)
+    , usageStatsAsked("Usage Statistics Asked", OptionEntryFlags::Invisible, "", "", false)
+    , usageStatsConsentVersion("Usage Statistics Consent Version", OptionEntryFlags::Invisible, "", "", 0)
 {
 }
 std::vector<OptionEntryBase *> NetworkOptions::GetEntries()
@@ -1258,6 +1274,9 @@ std::vector<OptionEntryBase *> NetworkOptions::GetEntries()
 	return {
 		&port,
 		&publicLobbyNoticeAccepted,
+		&shareUsageStats,
+		&usageStatsAsked,
+		&usageStatsConsentVersion,
 	};
 }
 

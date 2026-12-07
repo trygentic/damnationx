@@ -37,6 +37,8 @@
  * camera mode cycling (kInputCycleCameraMode), and rebound controller actions (HostBoundKey).
  */
 
+#include <memory>
+#include <string>
 #include <cstdint>
 
 namespace devilution::host {
@@ -50,6 +52,7 @@ constexpr uint32_t kHostApiVersion = 6;
  *   --host-class <class>     class for a hero --host-hero creates: warrior (default), rogue, sorcerer, monk, bard,
  *                            barbarian
  *   --host-continue          with --host-hero: load the hero's saved game instead of starting a new dungeon
+ *   --host-resume-last       load the last single-player save or open character selection if unavailable
  *   --host-assets-dir <dir>  the game's own assets (the build's damnationx_host_assets/ or assets/ folder)
  *   --host-hd-dir <dir>      an explicit HD pack folder
  *   --host-no-hd             disable HD pack discovery, including a supplied --host-hd-dir
@@ -116,6 +119,8 @@ enum HostInputFlag : uint32_t {
 	kInputToggleFirstPerson = 1U << 2,
 	/** Version 6: isometric -> first person -> third person -> isometric. */
 	kInputCycleCameraMode = 1U << 3,
+	// Set only by a focused desktop host window.
+	kInputVoiceFocused = 1U << 4,
 };
 
 /** Version 6: renderer-independent camera-relative gameplay controls. World yaw 0 faces +z, positive toward +x;
@@ -245,6 +250,8 @@ enum HostEntityFlag : uint8_t {
 	kEntityInvisible = 1U << 2,
 	kEntityLocalPlayer = 1U << 3,
 	kEntityReplacedByMesh = 1U << 4, // v3: a 3D pack placement (HostWorldFrame::placements) draws this object instead
+	kEntityVoiceListening = 1U << 5, // local player while microphone capture is active
+	kEntitySoloCompanion = 1U << 6,
 };
 
 struct HostLight {
@@ -314,7 +321,17 @@ bool HostInit(const HostInitParams &params);
  */
 int32_t HostImportD2Sounds(const char *installPath, const char *modsPath, const char *mapDir);
 
+/**
+ * Call before the host opens any window. With the DAMNATION_REQUIRE_UNREST build option, returns true only when
+ * tokenPath (from `--unrest-launch=`) holds a valid token from the DamnationX launcher, or the run is exempt;
+ * otherwise it says that DamnationX starts from the Unrest launcher and returns false (Source/unrest_required.hpp).
+ */
+bool HostRequireUnrestLaunch(const std::string &tokenPath, bool exempt);
+
 /** Hands one frame of input to the game. Call once before each HostTick. */
+// NUL-separated unique recording devices, or null when enumeration is unavailable.
+std::unique_ptr<std::string> HostVoiceMicrophones();
+void HostSetVoiceMicrophone(const std::string &name);
 void HostSubmitInput(const HostInputFrame &input);
 
 /** Advances the game by the wall-clock time that passed, running as many 20 Hz ticks as are due. */
@@ -379,6 +396,14 @@ HostRenderMode HostGetRenderMode();
 /** Called (on the game thread, inside HostTick) when the player changes the mode in the settings menu; nullptr removes. */
 using HostRenderModeCallback = void (*)(HostRenderMode mode, void *user);
 void HostSetRenderModeCallback(HostRenderModeCallback callback, void *user);
+
+/**
+ * What the host knows of the player's graphics, for the game's usage statistics (usage_graphics.hpp): `key=value`
+ * lines such as `windowWidth=1280`, `gpuName=Apple M2 Pro` or `d2rModels=1`. Each call replaces the last; unknown keys
+ * and values out of range are ignored. Additive, no version bump: a host that never calls it reports no window or GPU.
+ * Call between ticks.
+ */
+void HostSetUsageGraphics(const char *fields);
 
 /** Installed HD pack tiers (bits of HostInstalledPacks). */
 enum HostPackFlag : uint32_t {
@@ -855,5 +880,13 @@ bool HostToggleRun();
  * game's own class voice. Other imported sounds are unaffected. Takes effect for the next asset lookup (HostReadAsset).
  */
 void HostSetHeroVoiceD2(bool d2);
+
+/**
+ * Hd2D: whether the host draws the local hero itself. While true the core records the hero as the HD clip
+ * "render3d/warrior/p<id>" instead of its HD sprites; the clip's texture (HostTexture::path ends in that key) is a
+ * 640 x 640 cell with the ground pivot at (320, 424), the WebGPU build's imposter bake frame, which the host fills
+ * from the hero's 3D model. Default false.
+ */
+void HostSetHdHeroImposter(bool enabled);
 
 } // namespace devilution::host

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdlib>
 #include <string_view>
 
@@ -18,15 +19,6 @@
 #endif
 
 #include "config.h"
-#include "utils/log.hpp"
-
-#if defined(__APPLE__) && !defined(__EMSCRIPTEN__)
-#include <TargetConditionals.h>
-#if TARGET_OS_OSX
-#define DEVILUTIONX_MAC_URL_HANDLER
-#include "platform/macos/url_handler.h"
-#endif
-#endif
 
 namespace devilution::net::lobby {
 namespace {
@@ -67,6 +59,15 @@ EM_JS(char *, BrowserDeepLink, (), {
 	return stringToNewUTF8(new URLSearchParams(window.location.search).get('join') || "");
 });
 
+// Fire and forget. A text/plain body is a simple request with no CORS preflight, and keepalive lets
+// it finish while the page closes.
+EM_JS(void, BrowserPostUsage, (const char *url, const char *body), {
+	try {
+		fetch(UTF8ToString(url), { method: 'POST', body: UTF8ToString(body), keepalive: true, credentials: 'omit', headers: { 'Content-Type': 'text/plain' } }).catch(() => {});
+	} catch (error) {
+	}
+});
+
 EM_ASYNC_JS(char *, BrowserRequest, (const char *method, const char *path, const char *body, int *status), {
 	try {
 		const options = { method: UTF8ToString(method), headers: { 'Content-Type': 'application/json' } };
@@ -101,11 +102,36 @@ bool ParseOrigin(const std::string &origin, Address &address)
 	address.port = colon == std::string::npos ? (address.tls ? "443" : "80") : authority.substr(colon + 1);
 	return !address.host.empty() && !address.port.empty();
 }
+
+// Connecting, the TLS handshake, sending and reading the reply share this deadline, so a lobby
+// that drops packets cannot hold a request forever. Name lookup is bounded by the system resolver.
+constexpr auto RequestTimeout = std::chrono::seconds(15);
+
+namespace http = boost::beast::http;
+
+struct Exchange {
+	http::request<http::string_body> request;
+	boost::beast::flat_buffer buffer;
+	http::response<http::string_body> response;
+	bool ok = false;
+};
+
+template <typename Stream>
+void WriteAndRead(Stream &stream, Exchange &exchange)
+{
+	http::async_write(stream, exchange.request, [&stream, &exchange](boost::beast::error_code writeError, std::size_t) {
+		if (writeError) return;
+		http::async_read(stream, exchange.buffer, exchange.response, [&exchange](boost::beast::error_code readError, std::size_t) {
+			exchange.ok = !readError;
+		});
+	});
+}
 #endif
 
-Reply Request(const char *method, const std::string &path, const std::string &body)
+Reply Request(const char *method, const std::string &path, const std::string &body, RequestStop *stop = nullptr)
 {
 #ifdef __EMSCRIPTEN__
+	(void)stop;
 	Reply result;
 	const std::string url = Origin() + path;
 	char *text = BrowserRequest(method, url.c_str(), body.c_str(), &result.status);
@@ -122,18 +148,35 @@ Reply Request(const char *method, const std::string &path, const std::string &bo
 	try {
 		namespace asio = boost::asio;
 		namespace beast = boost::beast;
-		namespace http = beast::http;
 		asio::io_context io;
 		asio::ip::tcp::resolver resolver(io);
 		const auto endpoints = resolver.resolve(address.host, address.port);
-		http::request<http::string_body> request { method[0] == 'G' ? http::verb::get : http::verb::post, path, 11 };
-		request.set(http::field::host, address.host);
-		request.set(http::field::user_agent, "DamnationX Lobby");
-		request.set(http::field::content_type, "application/json");
-		request.body() = body;
-		request.prepare_payload();
-		beast::flat_buffer buffer;
-		http::response<http::string_body> response;
+		// A stop from here on ends the request through `io`. A request stopped earlier has only looked
+		// up the lobby's name, and returns here without touching TLS or other shared state.
+		struct Registration {
+			RequestStop *stop;
+			~Registration()
+			{
+				if (stop == nullptr) return;
+				const std::scoped_lock lock(stop->mutex);
+				stop->stopActive = nullptr;
+			}
+		} registration { nullptr };
+		if (stop != nullptr) {
+			const std::scoped_lock lock(stop->mutex);
+			if (stop->stopped) return result;
+			stop->stopActive = [&io] { io.stop(); };
+			registration.stop = stop;
+		}
+		Exchange exchange;
+		exchange.request.method(method[0] == 'G' ? http::verb::get : http::verb::post);
+		exchange.request.target(path);
+		exchange.request.version(11);
+		exchange.request.set(http::field::host, address.host);
+		exchange.request.set(http::field::user_agent, "DamnationX Lobby");
+		exchange.request.set(http::field::content_type, "application/json");
+		exchange.request.body() = body;
+		exchange.request.prepare_payload();
 		if (address.tls) {
 			asio::ssl::context context(asio::ssl::context::tls_client);
 			ConfigureTls(context);
@@ -141,18 +184,26 @@ Reply Request(const char *method, const std::string &path, const std::string &bo
 			stream.set_verify_mode(asio::ssl::verify_peer);
 			stream.set_verify_callback(asio::ssl::host_name_verification(address.host));
 			SSL_set_tlsext_host_name(stream.native_handle(), address.host.c_str());
-			beast::get_lowest_layer(stream).connect(endpoints);
-			stream.handshake(asio::ssl::stream_base::client);
-			http::write(stream, request);
-			http::read(stream, buffer, response);
+			beast::get_lowest_layer(stream).expires_after(RequestTimeout);
+			beast::get_lowest_layer(stream).async_connect(endpoints, [&stream, &exchange](beast::error_code connectError, const asio::ip::tcp::endpoint &) {
+				if (connectError) return;
+				stream.async_handshake(asio::ssl::stream_base::client, [&stream, &exchange](beast::error_code handshakeError) {
+					if (!handshakeError) WriteAndRead(stream, exchange);
+				});
+			});
+			io.run();
 		} else {
 			beast::tcp_stream stream(io);
-			stream.connect(endpoints);
-			http::write(stream, request);
-			http::read(stream, buffer, response);
+			stream.expires_after(RequestTimeout);
+			stream.async_connect(endpoints, [&stream, &exchange](beast::error_code connectError, const asio::ip::tcp::endpoint &) {
+				if (!connectError) WriteAndRead(stream, exchange);
+			});
+			io.run();
 		}
-		result.status = response.result_int();
-		result.body = std::move(response.body());
+		if (exchange.ok) {
+			result.status = exchange.response.result_int();
+			result.body = std::move(exchange.response.body());
+		}
 	} catch (...) {
 		result.status = 0;
 	}
@@ -265,16 +316,6 @@ bool SetDeepLinkUrl(std::string_view url)
 	return true;
 }
 
-void ListenForDeepLinkUrls()
-{
-#ifdef DEVILUTIONX_MAC_URL_HANDLER
-	MacInstallUrlHandler([](const char *url) {
-		if (SetDeepLinkUrl(url)) Log("Opening lobby game from {}", url);
-		else LogWarn("Ignoring URL {}", url);
-	});
-#endif
-}
-
 std::string TakeDeepLinkGameId()
 {
 	const std::string id = DeepLinkGameId();
@@ -338,6 +379,23 @@ bool List(std::vector<Game> &games, std::string &error)
 		pos = end + 1;
 	}
 	return true;
+}
+
+void RequestStop::Stop()
+{
+	const std::scoped_lock lock(mutex);
+	stopped = true;
+	if (stopActive) stopActive();
+}
+
+void PostUsageEvents(const std::string &body, RequestStop *stop)
+{
+#ifdef __EMSCRIPTEN__
+	(void)stop;
+	BrowserPostUsage((Origin() + "/api/v1/events").c_str(), body.c_str());
+#else
+	Request("POST", "/api/v1/events", body, stop);
+#endif
 }
 
 } // namespace devilution::net::lobby

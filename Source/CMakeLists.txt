@@ -34,9 +34,12 @@ set(libdevilutionx_SRCS
   survivors_arsenal.cpp
   survivors_encircle.cpp
   survivors_progression.cpp
+  usage_graphics.cpp
+  usage_metrics.cpp
   tmsg.cpp
   towners.cpp
   track.cpp
+  unrest_required.cpp
 
   controls/axis_direction.cpp
   controls/controller_motion.cpp
@@ -76,6 +79,8 @@ set(libdevilutionx_SRCS
   dvlnet/session.cpp
   dvlnet/async_session.cpp
   dvlnet/async_runtime.cpp
+  dvlnet/async_hirelings.cpp
+  dvlnet/host_actors.cpp
 
   engine/actor_position.cpp
   engine/animationinfo.cpp
@@ -788,6 +793,14 @@ target_link_dependencies(libdevilutionx_parse_int PUBLIC
   tl
 )
 
+# The Unrest launch token rule (utils/unrest_launch.hpp).
+add_devilutionx_object_library(libdevilutionx_unrest_launch
+  utils/unrest_launch.cpp
+)
+target_link_dependencies(libdevilutionx_unrest_launch PUBLIC
+  libdevilutionx_file_util
+)
+
 if(SUPPORTS_MPQ)
   add_devilutionx_object_library(libdevilutionx_mpq
     mpq/mpq_common.cpp
@@ -1175,10 +1188,13 @@ if(NOT DISABLE_DEMOMODE)
   list(APPEND libdevilutionx_SRCS engine/demomode.cpp)
 endif()
 
-if(DAMNATION_S1_BRIDGE)
-  list(APPEND libdevilutionx_SRCS s1_bridge.cpp s1_headless.cpp)
-  add_compile_definitions(DAMNATION_S1_BRIDGE)
+if(DAMNATION_DEBUG_BRIDGE)
+  list(APPEND libdevilutionx_SRCS debug_bridge.cpp debug_headless.cpp)
+  add_compile_definitions(DAMNATION_DEBUG_BRIDGE)
 endif()
+
+# The companions' Awaken bridge for release builds (awaken_bridge.hpp). Without networking it compiles to nothing.
+list(APPEND libdevilutionx_SRCS awaken_bridge.cpp)
 
 if(NOT NONET)
   if(DEVILUTIONX_LOBBY)
@@ -1187,11 +1203,6 @@ if(NOT NONET)
       dvlnet/protocol_relay.cpp
       dvlnet/relay_socket.cpp
       dvlnet/webrtc_socket.cpp)
-    if(APPLE AND NOT IOS)
-      # damnationx://join/<gameId> links (CFBundleURLTypes in Packaging/apple/Info.plist).
-      enable_language(OBJC)
-      list(APPEND libdevilutionx_SRCS platform/macos/url_handler.m)
-    endif()
   endif()
   if(NOT DISABLE_TCP)
     list(APPEND libdevilutionx_SRCS
@@ -1267,7 +1278,7 @@ endif()
 
 add_devilutionx_object_library(libdevilutionx ${libdevilutionx_SRCS})
 
-if(DAMNATION_S1_BRIDGE AND WIN32)
+if(DAMNATION_DEBUG_BRIDGE AND WIN32)
   target_link_libraries(libdevilutionx PUBLIC ws2_32)
 endif()
 target_include_directories(libdevilutionx PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
@@ -1345,11 +1356,34 @@ target_link_dependencies(libdevilutionx PUBLIC
   libdevilutionx_tile_geometry
   libdevilutionx_txtdata
   libdevilutionx_ticks
+  libdevilutionx_unrest_launch
   libdevilutionx_utf8
   libdevilutionx_utils_console
 )
+if(DAMNATION_REQUIRE_UNREST)
+  # Only this file reads the option, so switching it rebuilds one file.
+  set_source_files_properties(unrest_required.cpp PROPERTIES COMPILE_DEFINITIONS DAMNATION_REQUIRE_UNREST)
+endif()
 if(DEVILUTIONX_SCREENSHOT_FORMAT STREQUAL DEVILUTIONX_SCREENSHOT_FORMAT_PNG)
   target_link_dependencies(libdevilutionx PUBLIC libdevilutionx_surface_to_png)
+endif()
+
+if(DX_NATIVE_COMPANION_VOICE)
+  function(dx_add_whisper)
+    set(BUILD_SHARED_LIBS OFF)
+    set(WHISPER_BUILD_EXAMPLES OFF)
+    set(WHISPER_BUILD_TESTS OFF)
+    set(WHISPER_BUILD_SERVER OFF)
+    set(GGML_NATIVE OFF)
+    set(GGML_CCACHE OFF)
+    set(GGML_METAL OFF)
+    add_subdirectory("${DX_WHISPER_SOURCE}" "${CMAKE_BINARY_DIR}/dx-whisper" EXCLUDE_FROM_ALL)
+  endfunction()
+  dx_add_whisper()
+  target_sources(libdevilutionx PRIVATE solo_voice.cpp)
+  target_compile_definitions(libdevilutionx PRIVATE DX_NATIVE_COMPANION_VOICE)
+  target_compile_definitions(libdevilutionx_init PRIVATE DX_NATIVE_COMPANION_VOICE)
+  target_link_libraries(libdevilutionx PRIVATE whisper)
 endif()
 
 # Use file GENERATE instead of configure_file because configure_file
@@ -1430,9 +1464,6 @@ endif()
 
 if(NOT NONET)
   if(DEVILUTIONX_LOBBY)
-    if(APPLE AND NOT IOS)
-      target_link_libraries(libdevilutionx PUBLIC "-framework Foundation")
-    endif()
     target_compile_definitions(libdevilutionx PRIVATE DEVILUTIONX_LOBBY "DEVILUTIONX_DEFAULT_LOBBY_ORIGIN=\"${DEVILUTIONX_DEFAULT_LOBBY_ORIGIN}\"")
     if(NOT EMSCRIPTEN)
       option(DAMNATION_NATIVE_WEBRTC "Enable native WebRTC with libdatachannel" OFF)

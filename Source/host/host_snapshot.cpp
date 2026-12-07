@@ -8,6 +8,7 @@
  * sounds. Runs on the host thread while the game thread is parked (host_runtime.cpp).
  */
 #include "host/host_internal.hpp"
+#include "solo_party.h"
 
 #include <algorithm>
 #include <array>
@@ -154,8 +155,13 @@ void AddPlayers()
 		entity.frameCount = ClampU16(shown.numberOfFrames);
 		entity.animProgress = AnimProgress(shown);
 		entity.lightRadius = ClampU16(player._pLightRad);
-		if (&player == MyPlayer)
+		if (&player == MyPlayer) {
 			entity.flags |= kEntityLocalPlayer;
+			if (!player.hasNoLife() && AwakenSoloListening())
+				entity.flags |= kEntityVoiceListening;
+		} else if (AwakenSoloPartyAvailable()) {
+			entity.flags |= kEntitySoloCompanion;
+		}
 		if (PlayerUnderCursor == &player)
 			entity.flags |= kEntityHighlighted;
 		if (player._pHitPoints >> 6 <= 0 || player._pmode == PM_DEATH)
@@ -262,6 +268,22 @@ void AddObjects()
 			// D2R closed leaves are authored in the YZ plane; their native
 			// passage normal is +X for left doors and +Z for right doors.
 			entity.facing = static_cast<uint8_t>(left ? Direction::SouthWest : Direction::SouthEast);
+		}
+		if (IsAnyOf(object._otype, OBJ_BOOKSHELF, OBJ_BOOKSHELFR, OBJ_BOOKCASEL, OBJ_BOOKCASER)) {
+			const bool left = IsAnyOf(object._otype, OBJ_BOOKSHELF, OBJ_BOOKCASEL);
+			const std::array<Direction, 4> walls {
+				left ? Direction::NorthWest : Direction::NorthEast,
+				left ? Direction::NorthEast : Direction::NorthWest,
+				Direction::SouthEast, Direction::SouthWest
+			};
+			for (Direction wall : walls) {
+				const Point adjacent = object.position + wall;
+				if (!InDungeonBounds(adjacent) || !TileHasAny(adjacent, TileProperties::Solid)
+				    || !TileHasAny(adjacent, TileProperties::BlockMissile))
+					continue;
+				entity.facing = (static_cast<uint8_t>(wall) + 4) % 8; // face away from the wall
+				break;
+			}
 		}
 		if (object.IsBroken())
 			entity.flags |= kEntityDead;

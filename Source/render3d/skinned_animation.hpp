@@ -92,9 +92,9 @@ constexpr std::array<std::string_view, 6> WarriorShieldVariantNames { "Buckler",
 
 /** Per-item meshes of the mace, staff and axe families, held (<name>_RIGHT; the Rogue's axes <name>_TWOHANDED) and
  * stowed (<name>_Town_Stowed). Look indices are 1-based; 0 is the family's default mesh. */
-constexpr std::array<std::string_view, 4> MaceVariantNames { "Morning_Star", "Club", "Spiked_Club", "War_Hammer" };
+constexpr std::array<std::string_view, 5> MaceVariantNames { "Morning_Star", "Club", "Spiked_Club", "War_Hammer", "Flail" }; // the Flail's chain is a spring chain in the GLB
 constexpr std::array<std::string_view, 3> StaffVariantNames { "Long_Staff", "Composite_Staff", "War_Staff" }; // Quarter Staff shares the Short Staff's icon
-constexpr std::array<std::string_view, 5> AxeVariantNames { "Battle_Axe", "Small_Axe", "Large_Axe", "Broad_Axe", "Great_Axe" };
+constexpr std::array<std::string_view, 6> AxeVariantNames { "Battle_Axe", "Small_Axe", "Large_Axe", "Broad_Axe", "Great_Axe", "Cleaver" };
 
 /** Two-handed swords and the Maul share the legacy one-handed graphic, so only their own meshes and the two_handed clips
  * show them: <name>_RIGHT in the hands, <name>_Town_Stowed on the back, <name>_Sheath_Empty (swords) while drawn. */

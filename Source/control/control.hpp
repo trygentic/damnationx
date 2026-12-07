@@ -161,6 +161,8 @@ void TypeChatMessage();
 void ResetChat();
 bool IsChatActive();
 bool IsChatAvailable();
+/** Whether chat can become available this game: the panel loads its chat half then. A campaign hire turns chat on mid-game. */
+bool ChatMayBecomeAvailable();
 bool HandleTalkTextInputEvent(const SDL_Event &event);
 
 /**

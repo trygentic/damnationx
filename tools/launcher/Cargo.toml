@@ -11,6 +11,10 @@ resolver = "2"
 [features]
 # Private developer trainer button; never enable for public builds.
 trainer = []
+# Start only from the Unrest launcher, and start the game only with a fresh token
+# (src/unrest_launch.rs). The macOS and Windows release scripts turn this on; debug
+# builds never enforce it.
+require-unrest = []
 
 [dependencies]
 eframe = { version = "0.36", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }

@@ -991,12 +991,31 @@ Point GetTileUnderScreenPosition(Point screenPosition, bool &flipflag)
 	return tile;
 }
 
+Point GetAwakenVoicePointerTile()
+{
+	if (MyPlayer == nullptr)
+		return { -1, -1 };
+	Point tile;
+	if (host::VoicePointerTile(tile))
+		return tile;
+	if (GetMainPanel().contains(MousePosition)
+	    || (IsLeftPanelOpen() && GetLeftPanel().contains(MousePosition))
+	    || (IsRightPanelOpen() && GetRightPanel().contains(MousePosition)))
+		return { -1, -1 };
+	const Point screen = GetMouseScreenPosition();
+	if (fpv::IsActive())
+		return fpv::PickFromScreen(screen);
+	bool flip = false;
+	return GetTileUnderScreenPosition(screen, flip);
+}
+
 /**
  * @brief Checks for early return if an item is highlighted
  */
 void CheckCursMove()
 {
-	if (IsItemLabelHighlighted())
+	const bool world3d = host::DrawsWorld3D() && ControlMode == ControlTypes::KeyboardAndMouse;
+	if (!world3d && IsItemLabelHighlighted())
 		return;
 
 	const Rectangle &mainPanel = GetMainPanel();
@@ -1009,13 +1028,18 @@ void CheckCursMove()
 	Point hostTile;
 	const bool hostPick = host::PickedTile(hostTile);
 	// The world is picked at full screen resolution; MousePosition is in UI space (ui_scale.hpp).
-	const Point currentTile = hostPick ? hostTile : firstPerson ? fpv::PickFromScreen(GetMouseScreenPosition()) : GetTileUnderScreenPosition(GetMouseScreenPosition(), flipflag);
+	const Point currentTile = hostPick ? hostTile : world3d ? Point(myPlayer.position.tile) : firstPerson ? fpv::PickFromScreen(GetMouseScreenPosition()) : GetTileUnderScreenPosition(GetMouseScreenPosition(), flipflag);
 
 	if (CheckMouseHold(currentTile)) return;
 
 	ResetCursorInfo();
 
 	if (CheckPlayerState(currentTile, myPlayer) || CheckPanelsAndFlags(mainPanel)) return;
+	if (world3d && SelectWorldItemLabel()) return;
+	if (world3d && !hostPick) {
+		cursPosition = currentTile;
+		return;
+	}
 	if (hostPick ? host::ApplyPickToCursor() : firstPerson ? fpv::ApplyPickToCursor() : CheckCursorActions(currentTile, flipflag)) return;
 
 	// update cursor position

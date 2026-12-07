@@ -113,8 +113,8 @@
   "characters": [
     {
       "class": "warrior",
-      "version": "W2m-p",
-      "source": "beta12/warrior.glb",
+      "version": "W2m-p-axe-lp-fc2-pf1",
+      "source": "beta12-feedback/warrior_axe.glb",
       "install": "hd/3d/warrior/warrior.glb",
       "variants": {
         "_1024": 1024
@@ -122,8 +122,8 @@
     },
     {
       "class": "rogue",
-      "version": "r2c",
-      "source": "beta12/rogue.glb",
+      "version": "r2c-axe-lp2-fc2-pf1",
+      "source": "beta12-feedback/rogue_axe.glb",
       "install": "hd/3d/rogue/rogue.glb",
       "variants": {
         "_1024": 1024
@@ -131,8 +131,8 @@
     },
     {
       "class": "sorcerer",
-      "version": "48i",
-      "source": "beta12/sorcerer.glb",
+      "version": "48i-lp-fc2",
+      "source": "beta12-lowpoly/sorcerer.glb",
       "install": "hd/3d/sorcerer/sorcerer.glb",
       "variants": {
         "_1024": 1024

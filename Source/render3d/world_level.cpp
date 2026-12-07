@@ -750,7 +750,7 @@ void AddHorizontal(MeshBuilder &mesh, float x0, float z0, float x1, float z1, fl
  * u runs 0..32 from a1 to a0 on x planes (column 0 of the left half is the +y end) and a0 to a1 on z planes.
  */
 void AddWallFace(MeshBuilder &mesh, int axis, float c, float a0, float a1, float y0, float y1, float fullHeight, const Vec3 &normal,
-    int slot, int slotHeight, float albedo, float u0 = 0.0F, float u1 = 32.0F)
+    int slot, int slotHeight, float albedo, float u0 = 0.0F, float u1 = 32.0F, uint32_t extraFlags = 0)
 {
 	const auto tOf = [&](float y, int textureHeight) {
 		return static_cast<float>(slotHeight) - static_cast<float>(textureHeight) * std::clamp(y / fullHeight, 0.0F, 1.0F);
@@ -760,7 +760,7 @@ void AddWallFace(MeshBuilder &mesh, int axis, float c, float a0, float a1, float
 	const float tBottom = std::clamp(tOf(y0, textureHeight) - kInset, 0.0F, static_cast<float>(slotHeight));
 	const float sa = std::clamp(u0, kInset, 32.0F - kInset);
 	const float sb = std::clamp(u1, kInset, 32.0F - kInset);
-	const uint32_t flags = PackVertexFlags(0, albedo);
+	const uint32_t flags = PackVertexFlags(extraFlags, albedo);
 	if (axis == 0) {
 		// p0 top at a1 (s = sa), p1 top at a0 (s = sb)
 		mesh.Quad({ c, y1, a1 }, { c, y1, a0 }, { c, y0, a0 }, { c, y0, a1 }, sa, tTop, sb, tBottom, normal, SlotKind::Wall, slot, flags);
@@ -770,14 +770,68 @@ void AddWallFace(MeshBuilder &mesh, int axis, float c, float a0, float a1, float
 }
 
 /** Axis-aligned box with wall-textured sides (x faces use slotX, z faces slotZ) and an optional square-textured top. */
-void AddBox(MeshBuilder &mesh, Vec3 lo, Vec3 hi, float fullHeight, int slotX, int slotZ, int topSlot, int slotHeight, float albedo)
+void AddBox(MeshBuilder &mesh, Vec3 lo, Vec3 hi, float fullHeight, int slotX, int slotZ, int topSlot, int slotHeight, float albedo, uint32_t flags = 0)
 {
-	AddWallFace(mesh, 0, hi.x, lo.z, hi.z, lo.y, hi.y, fullHeight, { 1, 0, 0 }, slotX, slotHeight, albedo);
-	AddWallFace(mesh, 0, lo.x, lo.z, hi.z, lo.y, hi.y, fullHeight, { -1, 0, 0 }, slotX, slotHeight, albedo);
-	AddWallFace(mesh, 1, hi.z, lo.x, hi.x, lo.y, hi.y, fullHeight, { 0, 0, 1 }, slotZ, slotHeight, albedo);
-	AddWallFace(mesh, 1, lo.z, lo.x, hi.x, lo.y, hi.y, fullHeight, { 0, 0, -1 }, slotZ, slotHeight, albedo);
+	AddWallFace(mesh, 0, hi.x, lo.z, hi.z, lo.y, hi.y, fullHeight, { 1, 0, 0 }, slotX, slotHeight, albedo, 0, 32, flags);
+	AddWallFace(mesh, 0, lo.x, lo.z, hi.z, lo.y, hi.y, fullHeight, { -1, 0, 0 }, slotX, slotHeight, albedo, 0, 32, flags);
+	AddWallFace(mesh, 1, hi.z, lo.x, hi.x, lo.y, hi.y, fullHeight, { 0, 0, 1 }, slotZ, slotHeight, albedo, 0, 32, flags);
+	AddWallFace(mesh, 1, lo.z, lo.x, hi.x, lo.y, hi.y, fullHeight, { 0, 0, -1 }, slotZ, slotHeight, albedo, 0, 32, flags);
 	if (topSlot >= 0)
-		AddHorizontal(mesh, lo.x, lo.z, hi.x, hi.z, hi.y, true, topSlot, albedo);
+		AddHorizontal(mesh, lo.x, lo.z, hi.x, hi.z, hi.y, true, topSlot, albedo, flags);
+}
+
+// Shoot-through subtiles of the Cathedral's horizontal, crossing and vertical
+// fence megatiles. Other movement-solid tiles can pass missiles too (pillars
+// and stairs), so collision flags alone cannot identify these grates.
+int CathedralGrateAxis(Point tile)
+{
+	if (leveltype != DTYPE_CATHEDRAL || !InDungeonBounds(tile)
+	    || !TileHasAny(tile, TileProperties::Solid) || TileHasAny(tile, TileProperties::BlockMissile))
+		return -1;
+	switch (dPiece[tile.x][tile.y]) {
+	case 47:
+	case 52:
+		return 1; // z plane, runs along x
+	case 57:
+	case 62:
+		return 0; // x plane, runs along z
+	default:
+		return -1;
+	}
+}
+
+void AddCathedralGrate(MeshBuilder &mesh, int axis, float x, float z, int &metalSlot)
+{
+	const float height = fpv::kWallHeight;
+	const int slotHeight = Atlas.wallSlotHeight;
+	if (metalSlot < 0) {
+		Slot slot;
+		slot.kind = SlotKind::Wall;
+		slot.textureHeight = slotHeight;
+		slot.rgba.resize(static_cast<size_t>(32) * slotHeight * 4);
+		for (size_t i = 0; i < slot.rgba.size(); i += 4) {
+			slot.rgba[i] = 111;
+			slot.rgba[i + 1] = 99;
+			slot.rgba[i + 2] = 88;
+			slot.rgba[i + 3] = 255;
+		}
+		metalSlot = static_cast<int>(Atlas.walls.size());
+		Atlas.walls.push_back(std::move(slot));
+		Atlas.wallUse.push_back(0);
+	}
+	const auto beam = [&](float across0, float across1, float y0, float y1, float halfDepth) {
+		const float near = 0.5F - halfDepth;
+		const float far = 0.5F + halfDepth;
+		const Vec3 lo = axis == 0 ? Vec3 { x + near, y0, z + across0 } : Vec3 { x + across0, y0, z + near };
+		const Vec3 hi = axis == 0 ? Vec3 { x + far, y1, z + across1 } : Vec3 { x + across1, y1, z + far };
+		AddBox(mesh, lo, hi, height, metalSlot, metalSlot, -1, slotHeight, 1.0F, kVertexDungeonGrate);
+	};
+	for (int i = 0; i < 5; ++i) {
+		const float bar = 0.10F + 0.20F * static_cast<float>(i);
+		beam(bar - 0.028F, bar + 0.028F, 0.05F, height - 0.10F, 0.035F);
+	}
+	for (const float y : { 0.18F, 0.93F, height - 0.18F })
+		beam(0.0F, 1.0F, y, y + 0.065F, 0.047F);
 }
 
 constexpr int kStairSteps = 4;
@@ -870,6 +924,7 @@ void BuildDungeon(LevelGeometry &geometry, MeshBuilder &mesh)
 {
 	const float wallHeight = fpv::kWallHeight;
 	const int slotHeight = Atlas.wallSlotHeight;
+	int grateMetalSlot = -1;
 	std::vector<DoorInfo> doors(static_cast<size_t>(kGridSize) * kGridSize);
 	std::vector<int> doorObject(static_cast<size_t>(kGridSize) * kGridSize, -1);
 	for (int i = 0; i < ActiveObjectCount; ++i) {
@@ -917,6 +972,14 @@ void BuildDungeon(LevelGeometry &geometry, MeshBuilder &mesh)
 				continue;
 			}
 			if (solid(x, y)) {
+				const int grateAxis = CathedralGrateAxis({ x, y });
+				if (grateAxis >= 0) {
+					const float fx = static_cast<float>(x);
+					const float fz = static_cast<float>(y);
+					AddHorizontal(mesh, fx, fz, fx + 1.0F, fz + 1.0F, 0.0F, true, FloorSlot(piece), 1.0F);
+					AddCathedralGrate(mesh, grateAxis, fx, fz, grateMetalSlot);
+					continue;
+				}
 				occluder = PackOccluder(0.0F, wallHeight);
 				if (pillar(x, y)) {
 					const int slotX = WallSlotEither(piece, 0);
@@ -970,6 +1033,8 @@ void BuildDungeon(LevelGeometry &geometry, MeshBuilder &mesh)
 				const int nx = x + side.dx;
 				const int ny = y + side.dy;
 				if (!solid(nx, ny) || pillar(nx, ny) || PlacementHidesTile(nx, ny))
+					continue;
+				if (CathedralGrateAxis({ nx, ny }) == side.axis)
 					continue;
 				int slot = -1;
 				if (nx >= 0 && ny >= 0 && nx < kGridSize && ny < kGridSize)
