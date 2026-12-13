@@ -54,6 +54,8 @@ void SaveGameData(SaveWriter &saveWriter);
 void SaveGame();
 void SaveLevel(SaveWriter &saveWriter);
 std::expected<void, std::string> LoadLevel();
+/** Whether the archive LoadLevel reads has the current level (pfile_open_level_archive). */
+bool HasKeptLevel();
 std::expected<void, std::string> ConvertLevels(SaveWriter &saveWriter);
 void LoadStash();
 void SaveStash(SaveWriter &stashWriter);

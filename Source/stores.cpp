@@ -466,6 +466,23 @@ uint32_t TotalPlayerGold()
 	return MyPlayer->_pGold + Stash.gold;
 }
 
+/**
+ * @brief Gold a purchase may spend right now.
+ *
+ * In asynchronous multiplayer every purchase is an ordered request that the
+ * authority checks (ApplyAsyncStoreTransaction). A remote buyer's stash is on
+ * its own machine, not a network account, so only its inventory gold counts:
+ * the store refuses with "not enough gold" instead of sending a request the
+ * authority rejects without a message. Single player and the authority's own
+ * hero keep spending the stash.
+ */
+uint32_t StoreSpendableGold()
+{
+	if (AsyncNetEnabled() && !AsyncNetIsAuthority())
+		return static_cast<uint32_t>(std::max(MyPlayer->_pGold, 0));
+	return TotalPlayerGold();
+}
+
 void StartSmithBuy()
 {
 	IsTextFullSize = true;
@@ -2705,6 +2722,11 @@ void StoreESC()
 		return;
 	}
 
+	// Leaving a store ends the talk, so the NPC's voice line stops with it. The quest text can finish scrolling while the
+	// store stays open; then the branch above does not run and the line would keep playing after the store closed.
+	if (leveltype == DTYPE_TOWN)
+		stream_stop();
+
 	switch (ActiveStore) {
 	case TalkID::Smith:
 	case TalkID::Witch:
@@ -3099,7 +3121,7 @@ bool IsPlayerInStore()
 // TODO: Change `_iIvalue` to be unsigned instead of passing `int` here.
 bool PlayerCanAfford(int price)
 {
-	return TotalPlayerGold() >= static_cast<uint32_t>(price);
+	return StoreSpendableGold() >= static_cast<uint32_t>(price);
 }
 
 bool SmithWillBuy(const Item &item)
@@ -3150,6 +3172,16 @@ bool WitchWillBuy(const Item &item)
 bool ApplyAsyncStoreTransaction(Player &player, AsyncStoreAction action, unsigned index, uint32_t seed)
 {
 	if (!AsyncNetIsAuthority() || player.hasNoLife()) return false;
+	// The authority's own hero pays from its stash too, as in single player (StoreSpendableGold). A remote buyer's
+	// stash is on its own machine, so only its inventory gold counts.
+	const bool ownHero = &player == MyPlayer;
+	const auto canPay = [&](int cost) { return cost <= player._pGold || (ownHero && static_cast<int64_t>(cost) <= static_cast<int64_t>(player._pGold) + Stash.gold); };
+	const auto pay = [&](int cost) {
+		if (ownHero)
+			TakePlrsMoney(cost);
+		else
+			TakeGold(player, cost, false);
+	};
 	const bool survivorsShop = IsSurvivorsMode() && player.isOnActiveLevel() && leveltype != DTYPE_TOWN;
 	if (survivorsShop) {
 		// Only the Survivors smith is available outside town. Never let an
@@ -3228,8 +3260,8 @@ bool ApplyAsyncStoreTransaction(Player &player, AsyncStoreAction action, unsigne
 			cost += due(i);
 		for (int i = 0; i < player._pNumInv; ++i)
 			cost += due(player.InvList[i]);
-		if (cost <= 0 || cost > player._pGold) return false;
-		TakeGold(player, cost, false);
+		if (cost <= 0 || !canPay(cost)) return false;
+		pay(cost);
 		player._pGold = CalculateGold(player);
 		for (auto &i : player.InvBody)
 			if (!i.isEmpty() && i._iMaxDur != DUR_INDESTRUCTIBLE) i._iDurability = i._iMaxDur;
@@ -3241,7 +3273,7 @@ bool ApplyAsyncStoreTransaction(Player &player, AsyncStoreAction action, unsigne
 	if (buying) {
 		int price = item->_iIvalue;
 		if (action == AsyncStoreAction::BoyBuy) price += gbIsHellfire ? -price / 4 : price / 2;
-		if (price <= 0 || price > player._pGold) return false;
+		if (price <= 0 || !canPay(price)) return false;
 		Player *saved = MyPlayer;
 		MyPlayer = &player;
 		Item purchased = *item;
@@ -3250,7 +3282,7 @@ bool ApplyAsyncStoreTransaction(Player &player, AsyncStoreAction action, unsigne
 			MyPlayer = saved;
 			return false;
 		}
-		TakeGold(player, price, false);
+		pay(price);
 		if ((action == AsyncStoreAction::WitchBuy && index < 3) || (action == AsyncStoreAction::HealerBuy && index < 3)) purchased._iSeed = AdvanceRndSeed();
 		StoreAutoPlace(purchased, true);
 		switch (action) {
@@ -3300,14 +3332,44 @@ bool ApplyAsyncStoreTransaction(Player &player, AsyncStoreAction action, unsigne
 	if (action == AsyncStoreAction::Identify && !item->_iIdentified) cost = 100;
 	if (action == AsyncStoreAction::Repair && item->_iMaxDur != DUR_INDESTRUCTIBLE && item->_iMaxDur > item->_iDurability) cost = item->_iMagical != ITEM_QUALITY_NORMAL && item->_iIdentified ? 30 * item->_iIvalue * (item->_iMaxDur - item->_iDurability) / std::max(1, item->_iMaxDur * 200) : std::max(1, item->_ivalue * (item->_iMaxDur - item->_iDurability) / std::max(1, item->_iMaxDur * 2));
 	if (action == AsyncStoreAction::Recharge && item->_iMaxCharges > item->_iCharges) cost = (item->_ivalue + GetSpellData(item->_iSpell).staffCost()) * (item->_iMaxCharges - item->_iCharges) / std::max(1, item->_iMaxCharges * 2);
-	if (cost <= 0 || cost > player._pGold) return false;
-	TakeGold(player, cost, false);
+	if (cost <= 0 || !canPay(cost)) return false;
+	pay(cost);
 	player._pGold = CalculateGold(player);
 	if (action == AsyncStoreAction::Identify) item->_iIdentified = true;
 	if (action == AsyncStoreAction::Repair) item->_iDurability = item->_iMaxDur;
 	if (action == AsyncStoreAction::Recharge) item->_iCharges = item->_iMaxCharges;
 	CalcPlrInv(player, false);
 	return true;
+}
+
+void RefreshStoreAfterTransaction()
+{
+	RefreshOpenVisualStore();
+	switch (ActiveStore) {
+	case TalkID::SmithBuy:
+	case TalkID::SmithPremiumBuy:
+	case TalkID::SmithSell:
+	case TalkID::SmithRepair:
+	case TalkID::WitchBuy:
+	case TalkID::WitchSell:
+	case TalkID::WitchRecharge:
+	case TalkID::HealerBuy:
+	case TalkID::StorytellerIdentify:
+		break;
+	default:
+		return;
+	}
+	// The page lists copies of the hero's items (PlayerItems) or the stock as it was when it opened: rebuild it, on the
+	// same row where it still exists.
+	const int line = CurrentTextLine;
+	const int scroll = ScrollPos;
+	StartStore(ActiveStore);
+	if (!HasScrollbar)
+		return;
+	ScrollPos = std::clamp(scroll, 0, NumTextLines);
+	RefreshStorePanelRows();
+	if (line >= 0 && line < NumStoreLines && TextLine[line].isSelectable())
+		CurrentTextLine = line;
 }
 
 } // namespace devilution

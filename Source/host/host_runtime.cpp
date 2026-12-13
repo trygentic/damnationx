@@ -607,6 +607,9 @@ void QueueSfx(int16_t sfxId, bool positional, Point position)
 		event.y = static_cast<float>(position.y) + 0.5F;
 	}
 	PushSound(event);
+	const TSFX *entry = GetSfxEntry(static_cast<SfxID>(sfxId));
+	if (entry != nullptr && (entry->bFlags & sfx_STREAM) != 0)
+		LogInfo("voice line {} queued at tick {} ({} ms)", sfxId, TotalTicksRun(), SfxLengthMs(sfxId));
 }
 
 void QueueMonsterSfx(int monsterType, int mode, int variant, Point position)
@@ -677,6 +680,7 @@ void StopStream(int16_t sfxId)
 	HostSoundEvent event = MakeSound(static_cast<uint32_t>(sfxId), 0.0F);
 	event.stop = 1;
 	PushSound(event);
+	LogInfo("voice line {} stop sent at tick {}", sfxId, TotalTicksRun());
 }
 
 bool HideGameCursor()

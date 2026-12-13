@@ -175,6 +175,11 @@ void DrawSLine(const Surface &out, int sy);
 void DrawSTextHelp();
 void ClearSText(int s, int e);
 void StartStore(TalkID s);
+/**
+ * Shows a store transaction that landed after the click: in asynchronous multiplayer the authority applies a
+ * purchase, sale or service on a later tick, after the page was redrawn.
+ */
+void RefreshStoreAfterTransaction();
 void DrawSText(const Surface &out);
 
 struct StorePanelRow {

@@ -6,9 +6,11 @@
 #include "effects.h"
 #include "host/host_hooks.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <string_view>
+#include <vector>
 
 #include <magic_enum/magic_enum.hpp>
 
@@ -40,6 +42,13 @@ constexpr bool AllowStreaming = false;
 
 /** Specifies the sound file and the playback state of the current sound effect. */
 TSFX *sgpStreamSFX = nullptr;
+
+/**
+ * Voice lines (streamed sounds) handed to the embedded host since the last stream_stop(), by sound id. The host plays a
+ * queued sound to its end and never reports it, so these ids are the only handle stream_stop() has to stop the lines of
+ * a dialogue that closes before they end.
+ */
+std::vector<int16_t> sgHostStreamSfxIds;
 
 /** List of all sounds, except monsters and music */
 std::vector<TSFX> sgSFX;
@@ -244,6 +253,28 @@ void stream_stop()
 		sgpStreamSFX->pSnd = nullptr;
 		sgpStreamSFX = nullptr;
 	}
+	// Closing the dialogue stops every voice line it queued: the host plays each one to its end and never reports it.
+	if (host::IsActive()) {
+		for (const int16_t sfxId : sgHostStreamSfxIds)
+			host::StopStream(sfxId);
+	}
+	sgHostStreamSfxIds.clear();
+}
+
+/**
+ * Hands a sound to the embedded host. A voice line (a streamed sound) is remembered until stream_stop() closes its
+ * dialogue, so that stop can send the host the id the line was queued with. Starting a new voice line does not stop the
+ * previous one; only closing the dialogue does.
+ */
+static void HostQueueSfx(SfxID psfx, bool positional, Point position)
+{
+	const TSFX *entry = GetSfxEntry(psfx);
+	if (entry != nullptr && (entry->bFlags & sfx_STREAM) != 0) {
+		const auto id = static_cast<int16_t>(psfx);
+		if (std::find(sgHostStreamSfxIds.begin(), sgHostStreamSfxIds.end(), id) == sgHostStreamSfxIds.end())
+			sgHostStreamSfxIds.push_back(id);
+	}
+	host::QueueSfx(static_cast<int16_t>(psfx), positional, position);
 }
 
 void PlaySFX(SfxID psfx)
@@ -251,7 +282,7 @@ void PlaySFX(SfxID psfx)
 	psfx = RndSFX(psfx);
 
 	if (host::IsActive()) {
-		host::QueueSfx(static_cast<int16_t>(psfx), false, { 0, 0 });
+		HostQueueSfx(psfx, false, { 0, 0 });
 		return;
 	}
 

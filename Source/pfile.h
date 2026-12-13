@@ -162,6 +162,13 @@ DVL_API_FOR_TEST bool pfile_test_survivors_portable_header(std::span<const std::
 // Simulate a power loss after this many committed archive replacements.
 DVL_API_FOR_TEST void pfile_test_survivors_ledger_interrupt_after(unsigned replacements);
 #endif
+/**
+ * Whether levels are kept whole between visits (pfile_save_level, LoadLevel): in single player, and on the authority
+ * of an asynchronous multiplayer game. Other multiplayer games rebuild a level from its seed and the deltas.
+ */
+bool pfile_keeps_levels();
+/** The archive pfile_save_level keeps levels in. */
+std::optional<SaveReader> pfile_open_level_archive();
 void pfile_save_level();
 std::expected<void, std::string> pfile_convert_levels();
 void pfile_remove_temp_files();

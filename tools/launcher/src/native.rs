@@ -1312,6 +1312,13 @@ impl DesktopLauncher {
             None
         };
         let mut command = std::process::Command::new(&plan.game);
+        // The host is a console program and its output goes to game.log (below); without this,
+        // Windows opens an empty console window behind the game for as long as it runs.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
         if let Some(token) = &token {
             command.arg(crate::unrest_launch::arg_for(token));
         }

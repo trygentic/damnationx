@@ -337,11 +337,10 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABNEXTLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		FreeGameMem();
 		setlevel = false;
@@ -353,11 +352,10 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABPREVLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		FreeGameMem();
 		currlevel--;
@@ -373,11 +371,10 @@ void DoLoad(interface_mode uMsg)
 		ReturnLevelType = GetLevelType(ReturnLevel);
 		ReturnLvlPosition = GetMapReturnPosition();
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		setlevel = true;
 		leveltype = setlvltype;
@@ -389,11 +386,10 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABRTNLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		setlevel = false;
 		FreeGameMem();
@@ -405,11 +401,10 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABWARPLVL:
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		FreeGameMem();
 		GetPortalLevel();
@@ -419,11 +414,10 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABTOWNWARP:
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		FreeGameMem();
 		setlevel = false;
@@ -435,11 +429,10 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABTWARPUP:
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		FreeGameMem();
 		currlevel = myPlayer.plrlevel;
@@ -450,11 +443,10 @@ void DoLoad(interface_mode uMsg)
 		break;
 	case WM_DIABRETOWN:
 		IncProgress();
-		if (!gbIsMultiplayer) {
+		if (pfile_keeps_levels())
 			pfile_save_level();
-		} else {
+		if (gbIsMultiplayer)
 			DeltaSaveLevel();
-		}
 		IncProgress();
 		FreeGameMem();
 		setlevel = false;

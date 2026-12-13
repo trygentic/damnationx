@@ -24,6 +24,9 @@
  *   - ConfirmEnter dispatches to the actual transaction function on Yes.
  */
 
+#include <cstring>
+#include <numeric>
+
 #include <gtest/gtest.h>
 
 #include "dvlnet/async_runtime.h"
@@ -39,8 +42,10 @@
 #include "engine/random.hpp"
 #include "inv.h"
 #include "items.h"
+#include "loadsave.h"
 #include "minitext.h"
 #include "options.h"
+#include "pfile.h"
 #include "player.h"
 #include "qol/stash.h"
 #include "qol/visual_store.h"
@@ -51,6 +56,7 @@
 #include "tables/itemdat.h"
 #include "tables/playerdat.hpp"
 #include "tables/spelldat.h"
+#include "utils/paths.h"
 
 namespace devilution {
 namespace {
@@ -814,6 +820,47 @@ TEST_F(StoreTransactionTest, BuyUsingStashGold)
 	    << "Total gold (inventory + stash) should decrease by item price";
 }
 
+// ---- Stash gold pays the rest of a purchase -------------------------------
+
+TEST_F(StoreTransactionTest, SmithBuy_InventoryGoldThenStashGoldCommitsOneTransaction)
+{
+	PopulateVendors();
+	ASSERT_FALSE(SmithItems.empty());
+
+	const Item offered = SmithItems[0];
+	const int itemPrice = offered._iIvalue;
+	ASSERT_GE(itemPrice, 3);
+
+	// Inventory holds less gold than the price; the shared stash covers the rest.
+	const int inventoryGold = itemPrice / 3;
+	const int remainder = itemPrice - inventoryGold;
+	StripPlayer();
+	SetPlayerGold(inventoryGold);
+	Stash.gold = remainder + 500;
+	const int stashBefore = Stash.gold;
+	const size_t vendorCountBefore = SmithItems.size();
+
+	OpenVendor(TalkID::SmithBuy);
+	ASSERT_EQ(ActiveStore, TalkID::SmithBuy);
+	SelectItemAtIndex(0);
+	ASSERT_EQ(ActiveStore, TalkID::Confirm)
+	    << "An item affordable with inventory plus stash gold should reach Confirm";
+	ConfirmYes();
+
+	EXPECT_EQ(MyPlayer->_pGold, 0) << "Inventory gold should be spent";
+	EXPECT_EQ(CalculateGold(*MyPlayer), 0) << "No gold piles should remain in the inventory";
+	EXPECT_EQ(Stash.gold, stashBefore - remainder) << "Only the remainder should come from the stash";
+	EXPECT_EQ(SmithItems.size(), vendorCountBefore - 1);
+
+	bool inInventory = false;
+	for (int i = 0; i < MyPlayer->_pNumInv; ++i) {
+		const Item &item = MyPlayer->InvList[i];
+		if (!item.isEmpty() && !item.isGold() && item._iSeed == offered._iSeed)
+			inInventory = true;
+	}
+	EXPECT_TRUE(inInventory) << "The purchased item should be in the inventory";
+}
+
 // ---- Multiple transactions ------------------------------------------------
 
 TEST_F(StoreTransactionTest, SmithBuy_MultipleItemsPurchased)
@@ -957,9 +1004,23 @@ TEST_F(StoreTransactionTest, AuthorityShopRejectsStaleSeedDistanceAndInsufficien
 	EXPECT_FALSE(ApplyAsyncStoreTransaction(*MyPlayer, AsyncStoreAction::SmithBuy, 0, seed));
 	Towners.back().position = MyPlayer->position.tile;
 	MyPlayer->_pGold = 0;
-	Stash.gold = 50000; // A remote player cannot spend a local stash balance.
+	Stash.gold = 0;
 	EXPECT_FALSE(ApplyAsyncStoreTransaction(*MyPlayer, AsyncStoreAction::SmithBuy, 0, seed));
 	EXPECT_EQ(SmithItems.size(), stock);
+	// A remote buyer cannot spend this machine's stash balance.
+	Players.resize(2);
+	MyPlayer = InspectPlayer = &Players[0];
+	Player &remote = Players[1];
+	CreatePlayer(remote, HeroClass::Warrior);
+	remote.setLevel(uint8_t { 0 });
+	remote.position.tile = MyPlayer->position.tile;
+	remote._pGold = 0;
+	Stash.gold = 50000;
+	EXPECT_FALSE(ApplyAsyncStoreTransaction(remote, AsyncStoreAction::SmithBuy, 0, seed));
+	EXPECT_EQ(SmithItems.size(), stock);
+	EXPECT_EQ(Stash.gold, 50000);
+	Players.resize(1);
+	MyPlayer = InspectPlayer = &Players[0];
 	Towners = std::move(savedTowners);
 }
 
@@ -1178,6 +1239,151 @@ TEST_F(StoreTransactionTest, AuthorityReadingBookLearnsSpellAndConsumesOneItem)
 	EXPECT_EQ(MyPlayer->_pNumInv, 0);
 	EXPECT_EQ(MyPlayer->_pSplLvl[static_cast<unsigned>(SpellID::HealOther)], level + 1);
 	EXPECT_NE(MyPlayer->_pMemSpells & GetSpellBitmask(SpellID::HealOther), 0U);
+}
+
+namespace {
+// A remote buyer (peer 1) in an asynchronous multiplayer game: purchases are
+// requests to the authority, which spends inventory gold only.
+class ScopedAsyncRemoteBuyerForTest {
+	GameData savedInfo = sgGameInitInfo;
+	bool savedMulti = gbIsMultiplayer;
+	uint8_t savedId = MyPlayerId;
+
+public:
+	ScopedAsyncRemoteBuyerForTest()
+	{
+		gbIsMultiplayer = true;
+		MyPlayerId = 1;
+		sgGameInitInfo.reserved[0] = net::async::GameProtocolTag;
+		sgGameInitInfo.nTickRate = 20;
+		AsyncNetInitialize();
+	}
+	~ScopedAsyncRemoteBuyerForTest()
+	{
+		AsyncNetShutdown();
+		sgGameInitInfo = savedInfo;
+		gbIsMultiplayer = savedMulti;
+		MyPlayerId = savedId;
+	}
+};
+} // namespace
+
+TEST_F(StoreTransactionTest, RemoteBuyerStashGoldDoesNotPassBuyScreenCheck)
+{
+	PopulateVendors();
+	ASSERT_FALSE(SmithItems.empty());
+	const int itemPrice = SmithItems[0]._iIvalue;
+	ASSERT_GE(itemPrice, 3);
+	StripPlayer();
+	SetPlayerGold(itemPrice / 3);
+	Stash.gold = itemPrice + 500; // Enough on its own; not a network account.
+	const int goldBefore = MyPlayer->_pGold;
+	const auto stashBefore = Stash.gold;
+	const size_t stock = SmithItems.size();
+
+	ScopedAsyncRemoteBuyerForTest remote;
+	ASSERT_TRUE(AsyncNetEnabled());
+	ASSERT_FALSE(AsyncNetIsAuthority());
+	const uint32_t pendingBefore = GetAsyncNetStatus().pendingInputs;
+	EXPECT_FALSE(PlayerCanAfford(itemPrice));
+
+	OpenVendor(TalkID::SmithBuy);
+	ASSERT_EQ(ActiveStore, TalkID::SmithBuy);
+	SelectItemAtIndex(0);
+	EXPECT_EQ(ActiveStore, TalkID::NoMoney)
+	    << "A remote buyer must get the not-enough-gold refusal, not a Confirm the host rejects";
+	EXPECT_EQ(GetAsyncNetStatus().pendingInputs, pendingBefore) << "No purchase request may be sent";
+	EXPECT_EQ(MyPlayer->_pGold, goldBefore);
+	EXPECT_EQ(Stash.gold, stashBefore);
+	EXPECT_EQ(SmithItems.size(), stock);
+}
+
+TEST_F(StoreTransactionTest, RemoteBuyerWithEnoughInventoryGoldStillSendsRequest)
+{
+	PopulateVendors();
+	ASSERT_FALSE(SmithItems.empty());
+	const int itemPrice = SmithItems[0]._iIvalue;
+	StripPlayer();
+	SetPlayerGold(itemPrice + 100);
+	Stash.gold = 0;
+
+	ScopedAsyncRemoteBuyerForTest remote;
+	const uint32_t pendingBefore = GetAsyncNetStatus().pendingInputs;
+	OpenVendor(TalkID::SmithBuy);
+	SelectItemAtIndex(0);
+	ASSERT_EQ(ActiveStore, TalkID::Confirm);
+	ConfirmYes();
+	EXPECT_EQ(GetAsyncNetStatus().pendingInputs, pendingBefore + 1) << "The buy goes to the authority as one request";
+}
+
+// Discord: "gold is not pulling from shared stash anymore" in a hosted game.
+TEST_F(StoreTransactionTest, AuthorityOwnHeroPaysFromItsStash)
+{
+	PopulateVendors();
+	auto savedTowners = std::move(Towners);
+	Towners.emplace_back();
+	Towners.back()._ttype = TOWN_SMITH;
+	Towners.back().position = MyPlayer->position.tile;
+	ASSERT_FALSE(SmithItems.empty());
+	const Item offered = SmithItems[0];
+	StripPlayer();
+	Stash.gold = offered._iIvalue + 100;
+	{
+		ScopedAsyncAuthorityForTest authority;
+		EXPECT_TRUE(PlayerCanAfford(offered._iIvalue)) << "The authority's own hero counts its stash";
+		MyPlayerId = 1;
+		EXPECT_FALSE(PlayerCanAfford(offered._iIvalue)) << "A client counts inventory gold only";
+		MyPlayerId = 0;
+	}
+	ASSERT_TRUE(ApplyAsyncStoreTransaction(*MyPlayer, AsyncStoreAction::SmithBuy, 0, offered._iSeed));
+	EXPECT_EQ(Stash.gold, 100);
+	EXPECT_EQ(MyPlayer->_pGold, 0);
+	Towners = std::move(savedTowners);
+}
+
+// Discord: gear dropped on death vanished and chests refilled after the host came back to a level.
+TEST_F(StoreTransactionTest, AsyncAuthorityKeepsTheLevelsItLeaves)
+{
+	const std::string savedPrefPath = paths::PrefPath();
+	paths::SetPrefPath(paths::BasePath());
+	const int savedNumberOfLevels = giNumberOfLevels;
+	giNumberOfLevels = 17; // StartGame sets it; pfile_remove_temp_files names the levels by it.
+	ScopedAsyncAuthorityForTest authority;
+	currlevel = 1;
+	leveltype = DTYPE_CATHEDRAL;
+	MyPlayer->setLevel(uint8_t { 1 });
+	ActiveMonsterCount = 0;
+	ActiveObjectCount = 0;
+	const auto clearFloor = [] {
+		ActiveItemCount = 0;
+		std::memset(dItem, 0, sizeof(dItem));
+		for (Item &item : Items)
+			item.clear();
+		std::iota(ActiveItems, ActiveItems + MAXITEMS, uint8_t { 0 });
+	};
+	clearFloor();
+	ASSERT_TRUE(pfile_keeps_levels());
+	pfile_remove_temp_files();
+	ASSERT_FALSE(HasKeptLevel());
+
+	Item dropped {};
+	InitializeItem(dropped, IDI_WARRIOR); // a short sword: the load drops Hellfire items and spell-less staffs
+	dropped._iSeed = 424242;
+	PlaceItemInWorld(std::move(dropped), { 40, 40 });
+	pfile_save_level();
+	EXPECT_TRUE(HasKeptLevel());
+
+	clearFloor();
+	ASSERT_TRUE(LoadLevel().has_value());
+	EXPECT_EQ(ActiveItemCount, 1U);
+	EXPECT_EQ(Items[ActiveItems[0]]._iSeed, 424242U);
+	EXPECT_EQ(dItem[40][40], static_cast<int8_t>(ActiveItems[0] + 1));
+
+	pfile_remove_temp_files();
+	EXPECT_FALSE(HasKeptLevel()) << "A new game starts without the last game's levels";
+	clearFloor();
+	giNumberOfLevels = savedNumberOfLevels;
+	paths::SetPrefPath(savedPrefPath);
 }
 
 } // namespace devilution

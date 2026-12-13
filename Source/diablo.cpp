@@ -1324,7 +1324,7 @@ extern "C" void SdlLogToFile(void *userdata, int /*category*/, SDL_LogPriority p
 	PrintHelpOption("--bot-hero NAME", "Select a multiplayer hero by name");
 	PrintHelpOption("--bot-class CLASS", "Explicitly create a missing hero: rogue, sorcerer or warrior");
 	PrintHelpOption("--bot-join HOST_OR_GAME_ID", "Join a TCP host or relay game");
-	PrintHelpOption("--bot-transport tcp|relay", "Select companion transport (default relay)");
+	PrintHelpOption("--bot-transport tcp|relay|offline", "Select companion transport (default relay; offline hosts the Offline game)");
 	PrintHelpOption("--bot-host", "Host a headless TCP game for local development");
 #endif
 	PrintHelpOption("--lang", _(/* TRANSLATORS: Commandline Option */ "Specify the language code (e.g. en or pt_BR)"));
@@ -3815,9 +3815,21 @@ void LoadGameLevelStash()
 	gbIsHellfireSaveGame = isHellfireSaveGame;
 }
 
+/**
+ * Whether the level being entered is restored as it was left (pfile_keeps_levels) rather than rebuilt from its seed.
+ * Single player trusts the visited flags; the authority of an asynchronous multiplayer game looks for the level it
+ * kept in this game, since its hero's visited flags outlive the game.
+ */
+bool RestoresKeptLevel(bool firstflag, lvl_entry lvldir, bool visited)
+{
+	if (firstflag || lvldir == ENTRY_LOAD || !pfile_keeps_levels())
+		return false;
+	return gbIsMultiplayer ? HasKeptLevel() : visited;
+}
+
 std::expected<void, std::string> LoadGameLevelDungeon(bool firstflag, lvl_entry lvldir, const Player &myPlayer)
 {
-	if (firstflag || lvldir == ENTRY_LOAD || !myPlayer._pLvlVisited[currlevel] || gbIsMultiplayer) {
+	if (!RestoresKeptLevel(firstflag, lvldir, myPlayer._pLvlVisited[currlevel])) {
 		HoldThemeRooms();
 		[[maybe_unused]] const uint32_t mid1Seed = GetLCGEngineState();
 		InitGolems();
@@ -3930,10 +3942,11 @@ std::expected<void, std::string> LoadGameLevelTown(bool firstflag, lvl_entry lvl
 
 	IncProgress();
 
-	if (!firstflag && lvldir != ENTRY_LOAD && myPlayer._pLvlVisited[currlevel] && !gbIsMultiplayer)
+	if (RestoresKeptLevel(firstflag, lvldir, myPlayer._pLvlVisited[currlevel])) {
 		RETURN_IF_ERROR(LoadLevel());
-	if (gbIsMultiplayer)
+	} else if (gbIsMultiplayer) {
 		DeltaLoadLevel();
+	}
 
 	IncProgress();
 
@@ -3977,14 +3990,16 @@ std::expected<void, std::string> LoadGameLevelSetLevel(bool firstflag, lvl_entry
 	InitMultiView();
 	IncProgress();
 
-	if (firstflag || lvldir == ENTRY_LOAD || !myPlayer._pSLvlVisited[setlvlnum] || gbIsMultiplayer) {
+	const bool kept = RestoresKeptLevel(firstflag, lvldir, myPlayer._pSLvlVisited[setlvlnum]);
+	if (!kept) {
 		InitItems();
 		SavePreLighting();
 	} else {
 		RETURN_IF_ERROR(LoadLevel());
 	}
 	if (gbIsMultiplayer) {
-		DeltaLoadLevel();
+		if (!kept)
+			DeltaLoadLevel();
 		if (!UseMultiplayerQuests())
 			ResyncQuests();
 	}

@@ -511,6 +511,9 @@ const HostView2DFrame &BuildView2D()
 		// Not drawn (a monster in the dark, burrowed or invisible): the game would not pick it either, so no rectangle.
 		if ((entity.flags & kEntityInvisible) != 0)
 			continue;
+		// A body is never a target, so it gets no rectangle for the 2D pick either.
+		if (entity.kind == HostEntityKind::Corpse)
+			continue;
 		const float feetX = out.worldToScreen[0] * entity.x + out.worldToScreen[1] * entity.z + out.worldToScreen[2];
 		const float feetY = out.worldToScreen[3] * entity.x + out.worldToScreen[4] * entity.z + out.worldToScreen[5];
 		const float w = static_cast<float>(source.sprite.width()) * out.zoom;

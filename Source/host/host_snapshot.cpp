@@ -18,6 +18,7 @@
 #include <unordered_map>
 
 #include "cursor.h"
+#include "dead.h"
 #include "engine/freeform_movement.hpp"
 #include "engine/path.h"
 #include "utils/algorithm/container.hpp"
@@ -217,6 +218,46 @@ void AddMonsters()
 			if (monster.mode == MonsterMode::Petrified)
 				trn = GetStoneTRN();
 			RecordSprite(entity, monster.animInfo.currentSprite(), trn);
+		}
+	}
+}
+
+/**
+ * The bodies monsters leave on the floor: the classic tile corpse grid (dCorpse, drawn by render3d's AddCorpses).
+ * A monster leaves ActiveMonsters once its death animation ends, so its body has to come from here.
+ */
+void AddCorpses()
+{
+	for (int y = 0; y < MAXDUNY; ++y) {
+		for (int x = 0; x < MAXDUNX; ++x) {
+			const int8_t corpseValue = dCorpse[x][y];
+			if (corpseValue == 0)
+				continue;
+			const int index = (corpseValue & 0x1F) - 1;
+			if (index < 0 || index >= static_cast<int>(MaxCorpses))
+				continue;
+			const Corpse &corpse = Corpses[index];
+			if (!corpse.sprites)
+				continue;
+			const Direction direction = static_cast<Direction>((corpseValue >> 5) & 7);
+			const ClxSpriteList list = corpse.spritesForDirection(direction);
+			if (corpse.frame < 0 || static_cast<uint32_t>(corpse.frame) >= list.numSprites())
+				continue;
+			HostEntity &entity = Entities.emplace_back();
+			FillCommon(entity, HostEntityKind::Corpse, static_cast<uint32_t>(y * MAXDUNX + x),
+			    { static_cast<float>(x) + 0.5F, static_cast<float>(y) + 0.5F }, 0.0F);
+			entity.flags |= kEntityDead;
+			entity.facing = static_cast<uint8_t>(direction);
+			// The classic view draws a body only on a lit tile, as it does a monster.
+			if (leveltype != DTYPE_TOWN && !IsTileLit(Point { x, y }))
+				entity.flags |= kEntityInvisible;
+			entity.typeId = static_cast<uint32_t>(index + 1);
+			entity.frame = ClampU16(corpse.frame);
+			entity.frameCount = ClampU16(static_cast<int>(list.numSprites()));
+			const uint8_t *trn = corpse.translationPaletteIndex != 0
+			    ? Monsters[corpse.translationPaletteIndex - 1].uniqueMonsterTRN.get()
+			    : nullptr;
+			RecordSprite(entity, list[corpse.frame], trn);
 		}
 	}
 }
@@ -665,6 +706,7 @@ const HostFrame &BuildSnapshot()
 		UpdateLevel();
 		AddPlayers();
 		AddMonsters();
+		AddCorpses();
 		if (leveltype == DTYPE_TOWN)
 			AddTowners();
 		AddObjects();

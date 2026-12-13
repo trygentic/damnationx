@@ -6,7 +6,6 @@
 
 #include "headless_mode.hpp"
 #include "options.h"
-#include "utils/paths.h"
 
 namespace {
 
@@ -88,11 +87,8 @@ int main(int argc, char **argv)
 	devilution::GetOptions().Graphics.hardwareCursor.SetValue(false);
 #endif
 
-#ifdef __APPLE__
-	devilution::paths::SetAssetsPath(
-	    devilution::paths::BasePath() + "devilutionx.app/Contents/Resources/");
-#endif
-
+	// Tests read assets from <build>/assets/ on every platform. The macOS app bundle is
+	// refreshed only when the app target builds, so it can lack txtdata/Experience.tsv.
 	testing::InitGoogleTest(&argc, argv);
 
 	// Add custom listener to track and report skipped tests

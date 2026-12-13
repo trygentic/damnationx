@@ -993,6 +993,8 @@ void Install(const net::async::State &state, std::span<const net::async::Command
 	const bool localInventoryPending = std::any_of(pending.begin(), pending.end(), [](const net::async::Command &command) {
 		return InventoryMutationIntent(command.payload);
 	});
+	const bool localItemsKnown = ItemHashValid[MyPlayerId];
+	const uint32_t localItems = ItemHashes[MyPlayerId];
 	// A hireling's record arrives only in the snapshot: no native player info is sent for it.
 	const auto rebuild = AsyncHirelingsInstall(world.actors);
 	for (unsigned i = 0; i < Players.size(); ++i) {
@@ -1020,6 +1022,10 @@ void Install(const net::async::State &state, std::span<const net::async::Command
 		const Point current = ActorPixels(Players[i].position, Players[i].isWalking(), Players[i]._pdir, Players[i].AnimInfo);
 		Visuals[i] = { rebased ? current : (Visuals[i].valid ? Visuals[i].current : old), current, now, true };
 	}
+	// The authority applied a sale, purchase or service of ours: show it on the open store page. A pending store
+	// request invalidates the local hash (QueueRuntimeInput), so a valid hash now that was not before also counts.
+	if (ItemHashValid[MyPlayerId] && (!localItemsKnown || ItemHashes[MyPlayerId] != localItems))
+		RefreshStoreAfterTransaction();
 	for (unsigned peer = 0; peer < Players.size(); ++peer) {
 		std::vector<Item> items;
 		std::vector<int> prices;
@@ -1561,8 +1567,9 @@ void AsyncNetBeforeTick()
 				request.Fields(action, index, seed);
 				if (action > static_cast<unsigned>(AsyncStoreAction::SurvivorsBuyback)) return;
 				ApplyingCommand = true;
-				ApplyAsyncStoreTransaction(player, static_cast<AsyncStoreAction>(action), index, seed);
+				const bool applied = ApplyAsyncStoreTransaction(player, static_cast<AsyncStoreAction>(action), index, seed);
 				ApplyingCommand = false;
+				if (applied && peer == MyPlayerId) RefreshStoreAfterTransaction();
 				return;
 			}
 			if (!IsIntent(type)) return;

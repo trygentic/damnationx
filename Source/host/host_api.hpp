@@ -10,7 +10,7 @@
  * reads one snapshot. Everything in the snapshot is plain data with fixed layouts so it can be bound from Rust
  * (cxx ExternType Trivial) without hand-written C wrappers.
  *
- * Contract version 6. Changes are additive only: new fields go at the end of a struct and bump
+ * Contract version 7. Changes are additive only: new fields go at the end of a struct and bump
  * kHostApiVersion; existing fields keep their meaning and offset.
  *
  * Version 2 (additive, no struct changed): kHostMonsterSoundBase, HostSoundPath, HostReadAsset; HostInit accepts
@@ -35,6 +35,10 @@
  * Version 6 (additive, existing layouts unchanged): renderer-independent first/third-person and XR gameplay
  * controls (HostSetViewControl), saved camera options (HostCameraSettingsSnapshot, HostSetChaseSettings),
  * camera mode cycling (kInputCycleCameraMode), and rebound controller actions (HostBoundKey).
+ *
+ * Version 7 (additive, existing layouts unchanged): HostEntityKind::Corpse, the bodies monsters leave on the floor
+ * (the classic tile corpse grid, dCorpse). One entity per corpse tile, flagged kEntityDead, with id kind << 24 |
+ * (tile index + 1) and its own sprite. The host never picks a dead entity, so a corpse cannot be targeted.
  */
 
 #include <memory>
@@ -43,7 +47,7 @@
 
 namespace devilution::host {
 
-constexpr uint32_t kHostApiVersion = 6;
+constexpr uint32_t kHostApiVersion = 7;
 
 /**
  * Besides the game's own options (--data-dir, --save-dir, --config-dir, --lang, --spawn, --diablo, --hellfire, ...),
@@ -220,6 +224,7 @@ enum class HostEntityKind : uint8_t {
 	Object = 3,  // chests, shrines, doors, levers, barrels
 	Item = 4,    // items lying on the floor
 	Missile = 5, // spells and projectiles
+	Corpse = 6,  // v7: a monster's body lying on the floor (flagged kEntityDead)
 };
 
 /**

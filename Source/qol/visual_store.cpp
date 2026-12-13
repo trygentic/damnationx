@@ -314,6 +314,17 @@ void SetVisualStoreTab(VisualStoreTab tab)
 	RefreshVisualStoreLayout();
 }
 
+void RefreshOpenVisualStore()
+{
+	if (!IsVisualStoreOpen)
+		return;
+	const unsigned page = VisualStore.currentPage;
+	pcursstoreitem = -1;
+	RefreshVisualStoreItemEligibility();
+	RefreshVisualStoreLayout();
+	VisualStore.currentPage = std::min<unsigned>(page, static_cast<unsigned>(VisualStore.pages.size()) - 1);
+}
+
 void ToggleSurvivorsBuyback()
 {
 	if (IsVisualStoreOpen && IsSurvivorsMode() && (!gbIsMultiplayer || AsyncNetEnabled()) && MyPlayer->HoldItem.isEmpty())
@@ -751,8 +762,8 @@ void CheckVisualStoreItem(Point mousePosition, bool isCtrlHeld, bool isShiftHeld
 
 	// Check if player can afford the item
 	int price = VisualPrice(itemIndex, item);
-	uint32_t totalGold = MyPlayer->_pGold + Stash.gold;
-	if (totalGold < static_cast<uint32_t>(price)) {
+	// Same rule as the text store: in multiplayer only inventory gold pays.
+	if (!PlayerCanAfford(price)) {
 		// InitDiabloMsg(EMSG_NOT_ENOUGH_GOLD);
 		return;
 	}

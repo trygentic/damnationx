@@ -28,10 +28,19 @@
 <button id="d2r-cancel" hidden>Cancel conversion</button>
 <details><summary>Already converted D2R assets</summary><label>Choose the importer's <b>glb</b> folder containing mapping.resolved.json and env/.<input id="d2r-files" type="file" webkitdirectory multiple></label></details>
 <label>3. Your HD pack <small>Optional. Choose the pack's hd folder.</small><input id="hd-files" type="file" webkitdirectory multiple></label>
-<label>Render mode <select id="render-mode"><option value="3d">3D Resurrect</option value="classic">Classic</option><option value="hd">HD 2D</option></select></label>
+<label>Render mode <select id="render-mode"><option value="3d">3D Resurrect</option><option value="classic">Classic</option><option value="hd">HD 2D</option></select></label>
 <p id="status" role="status">Restoring your local files…</p><p id="error" role="alert"></p>
 <button id="play" disabled>Play</button>
 <footer>WebGPU required. Ray tracing is disabled in the browser. Ctrl+M changes render mode; Ctrl+O enables the orbit camera. <a href="../index.html">Classic web launcher</a></footer>
 </main><canvas id="canvas" tabindex="0" oncontextmenu="event.preventDefault()"></canvas>
-<script type="module" src="bootstrap.mjs"></script>
+<script>
+// Module scripts do not run when the page is opened from a file: address, when the server sends .mjs files with a
+// non-JavaScript type, or when a file they import is missing. Then bootstrap.mjs never runs, so its status updates
+// never happen and the page would stay on "Restoring your local files…". This classic script still runs in those cases.
+function launcherScriptFailed() {
+  document.getElementById('status').textContent = 'The game could not start.';
+  document.getElementById('error').textContent = "The launcher's script did not load. Open this page from a web address (http:// or https://) with all of its files in place, not from a file on disk, and make sure the server sends .mjs files as JavaScript. Then reload.";
+}
+</script>
+<script type="module" src="bootstrap.mjs" onerror="launcherScriptFailed()"></script>
 </body></html>

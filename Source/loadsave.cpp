@@ -2021,7 +2021,7 @@ void SaveLevel(SaveWriter &saveWriter, LevelConversionData *levelConversionData)
 std::expected<void, std::string> LoadLevel(LevelConversionData *levelConversionData)
 {
 	char szName[MaxMpqPathSize];
-	std::optional<SaveReader> archive = OpenSaveArchive(gSaveNumber);
+	std::optional<SaveReader> archive = pfile_open_level_archive();
 	GetTempLevelNames(szName);
 	if (!archive || !archive->HasFile(szName))
 		GetPermLevelNames(szName);
@@ -3152,6 +3152,19 @@ void SaveLevel(SaveWriter &saveWriter)
 std::expected<void, std::string> LoadLevel()
 {
 	return LoadLevel(nullptr);
+}
+
+bool HasKeptLevel()
+{
+	std::optional<SaveReader> archive = pfile_open_level_archive();
+	if (!archive)
+		return false;
+	char szName[MaxMpqPathSize];
+	GetTempLevelNames(szName);
+	if (archive->HasFile(szName))
+		return true;
+	GetPermLevelNames(szName);
+	return archive->HasFile(szName);
 }
 
 } // namespace devilution

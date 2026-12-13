@@ -47,6 +47,7 @@
 
 #include "appfat.h"
 #include "codec.h"
+#include "dvlnet/async_runtime.h"
 #include "engine/load_file.hpp"
 #include "engine/render/primitive_render.hpp"
 #include "game_mode.hpp"
@@ -1674,11 +1675,40 @@ void pfile_read_player_from_save(uint32_t saveNum, Player &player)
 		LoadHirelings();
 }
 
+namespace {
+
+/**
+ * The authority of an asynchronous multiplayer game is the only machine that simulates the world, so it keeps the
+ * levels it leaves as single player does. They go in an archive of their own: every multiplayer hero write replaces
+ * the hero's archive (carryForward off) and would drop them.
+ */
+bool KeepsLevelsApart()
+{
+	return gbIsMultiplayer && !IsSurvivorsMode() && AsyncNetEnabled() && AsyncNetIsAuthority();
+}
+
+std::string KeptLevelsPath()
+{
+	return GetSavePath(gSaveNumber, "levels_");
+}
+
+} // namespace
+
+bool pfile_keeps_levels()
+{
+	return !gbIsMultiplayer || KeepsLevelsApart();
+}
+
+std::optional<SaveReader> pfile_open_level_archive()
+{
+	return KeepsLevelsApart() ? CreateSaveReader(KeptLevelsPath()) : OpenSaveArchive(gSaveNumber);
+}
+
 void pfile_save_level()
 {
 	if (IsSurvivorsMode())
 		return;
-	SaveWriter saveWriter = GetSaveWriter(gSaveNumber);
+	SaveWriter saveWriter = KeepsLevelsApart() ? SaveWriter(KeptLevelsPath(), /*carryForward=*/true) : GetSaveWriter(gSaveNumber);
 	SaveLevel(saveWriter);
 }
 
@@ -1692,6 +1722,12 @@ void pfile_remove_temp_files()
 {
 	if (IsSurvivorsMode())
 		return;
+	if (KeepsLevelsApart()) {
+		// A new game: the levels kept by the last one belong to another dungeon seed.
+		SaveWriter saveWriter(KeptLevelsPath(), /*carryForward=*/true);
+		saveWriter.RemoveHashEntries(GetTempSaveNames);
+		return;
+	}
 	if (gbIsMultiplayer)
 		return;
 

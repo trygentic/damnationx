@@ -77,6 +77,9 @@ void OpenVisualStore(VisualStoreVendor vendor);
  */
 void CloseVisualStore();
 
+/** Rebuilds the open store's grid after its items changed (an asynchronous multiplayer purchase landed). */
+void RefreshOpenVisualStore();
+
 /**
  * @brief Set the active tab for Smith (Regular/Premium).
  * @param tab The tab to switch to.

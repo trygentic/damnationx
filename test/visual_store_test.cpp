@@ -32,6 +32,10 @@
 #include "qol/stash.h"
 #include "qol/visual_store.h"
 #include "stores.h"
+#include "dvlnet/async_runtime.h"
+#include "dvlnet/async_session.h"
+#include "game_mode.hpp"
+#include "multi.h"
 
 namespace devilution {
 namespace {
@@ -407,6 +411,47 @@ TEST_F(VisualStoreTest, SmithBuy_Success)
 	    << "Gold should decrease by item price";
 	EXPECT_EQ(SmithItems.size(), vendorCountBefore - 1)
 	    << "Item should be removed from Smith's basic inventory";
+}
+
+TEST_F(VisualStoreTest, SmithBuy_InventoryGoldThenStashGoldCommitsOneTransaction)
+{
+	PopulateVendors();
+	ASSERT_FALSE(SmithItems.empty());
+
+	StripPlayer();
+	OpenVisualStore(VisualStoreVendor::Smith);
+
+	const int itemIdx = FindFirstItemIndexOnPage();
+	ASSERT_GE(itemIdx, 0) << "Should find an item on page 0";
+	const Item offered = SmithItems[itemIdx];
+	const int itemPrice = offered._iIvalue;
+	ASSERT_GE(itemPrice, 3);
+
+	// Inventory holds less gold than the price; the shared stash covers the rest.
+	const int inventoryGold = itemPrice / 3;
+	const int remainder = itemPrice - inventoryGold;
+	SetPlayerGold(inventoryGold);
+	Stash.gold = remainder + 500;
+	const int stashBefore = Stash.gold;
+	const size_t vendorCountBefore = SmithItems.size();
+
+	Point clickPos = FindFirstItemOnPage();
+	ASSERT_NE(clickPos.x, -1) << "Should find an item position on page 0";
+
+	CheckVisualStoreItem(clickPos, false, false);
+
+	EXPECT_EQ(MyPlayer->_pGold, 0) << "Inventory gold should be spent";
+	EXPECT_EQ(CalculateGold(*MyPlayer), 0) << "No gold piles should remain in the inventory";
+	EXPECT_EQ(Stash.gold, stashBefore - remainder) << "Only the remainder should come from the stash";
+	EXPECT_EQ(SmithItems.size(), vendorCountBefore - 1) << "Item should leave Smith's basic inventory";
+
+	bool inInventory = false;
+	for (int i = 0; i < MyPlayer->_pNumInv; ++i) {
+		const Item &item = MyPlayer->InvList[i];
+		if (!item.isEmpty() && !item.isGold() && item._iSeed == offered._iSeed)
+			inInventory = true;
+	}
+	EXPECT_TRUE(inInventory) << "The purchased item should be in the inventory";
 }
 
 TEST_F(VisualStoreTest, SmithBuy_CantAfford)
@@ -993,6 +1038,49 @@ TEST_F(VisualStoreTest, Reopen_ResetsState)
 	    << "Tab should reset to Basic on re-open";
 	EXPECT_EQ(VisualStore.currentPage, 0u)
 	    << "Page should reset to 0 on re-open";
+}
+
+TEST_F(VisualStoreTest, RemoteBuyerStashGoldIsRefusedWithoutARequest)
+{
+	PopulateVendors();
+	ASSERT_FALSE(SmithItems.empty());
+	StripPlayer();
+	OpenVisualStore(VisualStoreVendor::Smith);
+	const int itemIdx = FindFirstItemIndexOnPage();
+	ASSERT_GE(itemIdx, 0);
+	const int itemPrice = SmithItems[itemIdx]._iIvalue;
+	ASSERT_GE(itemPrice, 3);
+	SetPlayerGold(itemPrice / 3);
+	Stash.gold = itemPrice + 500;
+	const int goldBefore = MyPlayer->_pGold;
+	const auto stashBefore = Stash.gold;
+	const size_t stock = SmithItems.size();
+	const Point clickPos = FindFirstItemOnPage();
+	ASSERT_NE(clickPos.x, -1);
+
+	const GameData savedInfo = sgGameInitInfo;
+	const bool savedMulti = gbIsMultiplayer;
+	const uint8_t savedId = MyPlayerId;
+	gbIsMultiplayer = true;
+	MyPlayerId = 1;
+	sgGameInitInfo.reserved[0] = net::async::GameProtocolTag;
+	sgGameInitInfo.nTickRate = 20;
+	AsyncNetInitialize();
+	ASSERT_TRUE(AsyncNetEnabled());
+	const uint32_t pendingBefore = GetAsyncNetStatus().pendingInputs;
+
+	CheckVisualStoreItem(clickPos, false, false);
+	const uint32_t pendingAfter = GetAsyncNetStatus().pendingInputs;
+
+	AsyncNetShutdown();
+	sgGameInitInfo = savedInfo;
+	gbIsMultiplayer = savedMulti;
+	MyPlayerId = savedId;
+
+	EXPECT_EQ(pendingAfter, pendingBefore) << "No purchase request may be sent for a buy the host would refuse";
+	EXPECT_EQ(MyPlayer->_pGold, goldBefore);
+	EXPECT_EQ(Stash.gold, stashBefore);
+	EXPECT_EQ(SmithItems.size(), stock);
 }
 
 } // namespace
