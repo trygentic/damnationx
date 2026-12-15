@@ -36,7 +36,10 @@ std::string_view SoundPackModName(SoundPack pack);
 /** @brief Which installed game a sound pack is imported from. */
 D2SoundSource SoundPackSource(SoundPack pack);
 
-/** @brief Whether the sound pack's mod folder exists (it is only completed by a successful import). */
+/**
+ * @brief Whether the sound pack's mod folder exists in the folder the game reads sound packs from: the chosen folder
+ * (`--sound-dir`) when there is one, else the mods folder. It is only completed by a successful import.
+ */
 bool IsSoundPackImported(SoundPack pack);
 
 #ifdef __EMSCRIPTEN__

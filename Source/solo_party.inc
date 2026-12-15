@@ -6,8 +6,10 @@ struct PartyStep {
 	Point tile;
 	int monster = -1;
 	int serial = -1;
-	uint32_t at = 0;
 	bool done = true;
+	// Game ticks (GameLogicTicks) at which the step was accepted and ended; no end while it runs.
+	uint32_t startTick = 0;
+	std::optional<uint32_t> endTick;
 	// Why it ended: "arrived", "target-gone", or one it could not carry out ("no-path", "no-shot", "cannot-cast"), so
 	// Awaken does not send it again; "released" when Awaken went away. Empty while it runs.
 	std::string_view ended;
@@ -32,8 +34,8 @@ struct PartyIntent {
 	party_tactics::Reflex reflex = party_tactics::Reflex::None;
 	// The last potion it drank, which `party state` shows for a moment.
 	party_tactics::Reflex drink = party_tactics::Reflex::None;
-	// Far from the hero and not getting closer since this time, at this distance: a stuck companion catches up.
-	uint32_t strandedAt = 0;
+	// Far from the hero and not getting closer since this game tick, at this distance: a stuck companion catches up.
+	std::optional<uint32_t> strandedAt;
 	int strandedDistance = 0;
 };
 std::array<PartyIntent, 2> PartyIntents;
@@ -100,12 +102,37 @@ struct PartyMark {
 	uint32_t at = 0;
 };
 std::optional<PartyMark> LastPartyMark;
-// Awaken re-sends a step at least this often; after that the rule drives again.
-constexpr uint32_t AwakenStepLifetimeMs = 3000;
-
 uint32_t PartyNow()
 {
 	return static_cast<uint32_t>(SDL_GetTicks());
+}
+
+uint32_t PartyTps()
+{
+	return sgGameInitInfo.nTickRate != 0 ? static_cast<uint32_t>(sgGameInitInfo.nTickRate) : party_steps::DefaultTps;
+}
+
+// The game clock and place `party state` reports (protocol 5).
+party_steps::PartyClock PartyClockNow()
+{
+	return party_steps::PartyClock {
+		.tick = GameLogicTicks,
+		.tps = static_cast<int>(PartyTps()),
+		.level = currlevel,
+		.setLevel = setlevel,
+	};
+}
+
+// Potions on a companion's belt that restore life (`life`) or mana; rejuvenation counts for both.
+int PartyBeltPotions(const Player &actor, bool life)
+{
+	int count = 0;
+	for (const Item &item : actor.SpdList)
+		if (!item.isEmpty()
+		    && (life ? IsAnyOf(item._iMiscId, IMISC_HEAL, IMISC_FULLHEAL, IMISC_REJUV, IMISC_FULLREJUV)
+		             : IsAnyOf(item._iMiscId, IMISC_MANA, IMISC_FULLMANA, IMISC_REJUV, IMISC_FULLREJUV)))
+			++count;
+	return count;
 }
 
 // The Rogue shoots, the Sorcerer casts Firebolt, and every other class (the Warrior) fights hand to hand.
@@ -121,13 +148,14 @@ int PartyRange(const Player &actor)
 
 bool AwakenDrives(const PartyIntent &intent)
 {
-	return !intent.step.done && intent.step.serial == intent.serial && PartyNow() - intent.step.at < AwakenStepLifetimeMs;
+	return party_steps::StepActive(intent.step.done, intent.step.serial, intent.serial, intent.step.startTick, GameLogicTicks, PartyTps());
 }
 
 void EndPartyStep(PartyStep &step, std::string_view why)
 {
 	step.done = true;
 	step.ended = why;
+	step.endTick = GameLogicTicks;
 }
 
 std::string_view PartyOrderName(PartyOrder order)
@@ -262,7 +290,7 @@ bool PartyDrink(Player &actor, PartyIntent &intent, bool life)
 #ifdef DAMNATION_DEBUG_BRIDGE
 			TallyAwakenSoloPartyDrink(actor);
 #endif
-			intent.reflexes.Drank(PartyNow());
+			intent.reflexes.Drank(GameLogicTicks);
 			intent.drink = life ? party_tactics::Reflex::DrinkHealing : party_tactics::Reflex::DrinkMana;
 			return true;
 		}
@@ -576,26 +604,27 @@ bool PartyCloseIn(Player &actor, PartyIntent &intent, int target)
 bool PartyCatchUp(Player &actor, PartyIntent &intent)
 {
 	constexpr int FarBehind = 10;
-	constexpr uint32_t StuckMs = 5000;
-	const uint32_t now = PartyNow();
+	constexpr uint32_t StuckSeconds = 5;
+	const uint32_t tick = GameLogicTicks;
+	const uint32_t stuckTicks = StuckSeconds * PartyTps();
 	const Player &owner = PartyOwnerOf(actor);
 	const int distance = actor.position.tile.WalkingDistance(owner.position.tile);
 	if (IsNoneOf(intent.order, PartyOrder::Follow, PartyOrder::Guard) || distance <= FarBehind) {
-		intent.strandedAt = 0;
+		intent.strandedAt.reset();
 		return false;
 	}
-	if (intent.strandedAt == 0 || distance < intent.strandedDistance - 1) {
-		intent.strandedAt = now;
+	if (!intent.strandedAt || distance < intent.strandedDistance - 1) {
+		intent.strandedAt = tick;
 		intent.strandedDistance = distance;
 		return false;
 	}
-	if (now - intent.strandedAt < StuckMs)
+	if (tick - *intent.strandedAt < stuckTicks)
 		return false;
 	for (const Point tile : PartyTilesNear(owner, owner.position.tile, 2)) {
 		if (!PosOkPlayer(actor, tile))
 			continue;
 		StagePartyActor(actor, tile);
-		intent.strandedAt = 0;
+		intent.strandedAt.reset();
 		intent.action = "caught-up";
 		return true;
 	}
@@ -635,12 +664,13 @@ party_tactics::Vitals PartyVitals(const Player &actor)
 bool DrivePartyReflex(Player &actor, PartyIntent &intent)
 {
 	using party_tactics::Reflex;
-	const uint32_t now = PartyNow();
+	const uint32_t tick = GameLogicTicks;
+	const uint32_t tps = PartyTps();
 	const party_tactics::Vitals vitals = PartyVitals(actor);
-	Reflex reflex = party_tactics::ChooseReflex(vitals, intent.reflexes, now);
+	Reflex reflex = party_tactics::ChooseReflex(vitals, intent.reflexes, tick, tps);
 	if (IsAnyOf(reflex, Reflex::DrinkHealing, Reflex::DrinkMana)) {
 		PartyDrink(actor, intent, reflex == Reflex::DrinkHealing);
-		reflex = party_tactics::ChooseReflex(PartyVitals(actor), intent.reflexes, now);
+		reflex = party_tactics::ChooseReflex(PartyVitals(actor), intent.reflexes, tick, tps);
 	}
 	// A held companion stands where it was told.
 	if (intent.order == PartyOrder::Hold || IsNoneOf(reflex, Reflex::Retreat, Reflex::Recover)) {
@@ -771,6 +801,8 @@ void DrivePartyActor(Player &actor, PartyIntent &intent)
 		DriveAwakenStep(actor, intent);
 		return;
 	}
+	if (!intent.step.done)
+		EndPartyStep(intent.step, "expired");
 	if (intent.order == PartyOrder::Hold) {
 		if (intent.action == "shot-released" && (actor._pmode == PM_RATTACK || actor._pmode == PM_SPELL))
 			StartStand(actor, actor._pdir);
@@ -1327,7 +1359,7 @@ std::string PartyMenu(int slot)
 			walk("close", PartyFreeTiles(actor, owner, 1));
 	}
 	add("stand", "stand");
-	intent.offered.Offer(intent.serial, PartyNow(), std::move(offered));
+	intent.offered.Offer(intent.serial, GameLogicTicks, std::move(offered));
 	return menu + "]";
 }
 
@@ -1403,8 +1435,8 @@ std::string AcceptAwakenStep(const std::vector<std::string_view> &words, bool ne
 	std::string said(words[2]);
 	for (size_t i = 3; i < words.size(); ++i)
 		said.append(" ").append(words[i]);
-	const bool offered = intent.offered.Holds(serial, said, PartyNow(), AwakenStepLifetimeMs);
-	PartyStep step { .serial = serial, .at = PartyNow(), .done = false };
+	const bool offered = intent.offered.Holds(serial, said, GameLogicTicks, party_steps::StepLifetimeTicks(PartyTps()));
+	PartyStep step { .serial = serial, .done = false, .startTick = GameLogicTicks };
 	if (words[2] == "walk" && words.size() == 5 && PartyNumber(words[3], a) && PartyNumber(words[4], b)
 	    && intent.order != PartyOrder::Hold) {
 		const Point tile { a, b };
@@ -1477,19 +1509,21 @@ static std::string DispatchAwakenSoloPartyCommand(std::string_view command, std:
 		}
 	}
 	if (command == "state") {
-		std::string result = std::format(R"({{"ok":true,"protocol":{},"policy":"authored-solo","dialog":"{}","listening":{},"addressee":{},"clickAddressee":{},"owner":{{"x":{},"y":{},"hp":{},"maxhp":{}}},"heroes":[)",
-		    AwakenPartyProtocol, ActiveStore == TalkID::AwakenRogue ? PartyRole(1) : ActiveStore == TalkID::AwakenSorcerer ? PartyRole(2) : "",
+		std::string result = std::format(R"({{"ok":true,"protocol":{}{},"policy":"authored-solo","dialog":"{}","listening":{},"addressee":{},"clickAddressee":{},"owner":{{"x":{},"y":{},"hp":{},"maxhp":{}}},"heroes":[)",
+		    AwakenPartyProtocol, party_steps::PartyClockFields(PartyClockNow()), ActiveStore == TalkID::AwakenRogue ? PartyRole(1) : ActiveStore == TalkID::AwakenSorcerer ? PartyRole(2) : "",
 		    AwakenSoloListening(), PartyAddressee, ClickAddressee, MyPlayer->position.tile.x, MyPlayer->position.tile.y, MyPlayer->_pHitPoints >> 6, MyPlayer->_pMaxHP >> 6);
 		for (int i = 1; i < 3; ++i) {
 			const auto &a = Players[i];
 			const auto &c = PartyIntents[i - 1];
 			if (i == 2) result += ',';
-			result += std::format(R"({{"slot":{},"name":{},"class":"{}","active":{},"x":{},"y":{},"hp":{},"maxhp":{},"mana":{},"mode":{},"moving":{},"action":"{}","order":"{}","serial":{},"walks":{},"releases":{},"target":{},"focus":{},"tileX":{},"tileY":{},"decidedBy":"{}","reflex":"{}","step":{{"kind":"{}","serial":{},"done":{},"ended":"{}"}},"menu":{}}})",
+			const bool expired = !c.step.done && !AwakenDrives(c);
+			result += std::format(R"({{"slot":{},"name":{},"class":"{}","active":{},"x":{},"y":{},"hp":{},"maxhp":{},"mana":{},"mode":{},"moving":{},"action":"{}","order":"{}","serial":{},"walks":{},"releases":{},"target":{},"focus":{},"tileX":{},"tileY":{},"decidedBy":"{}","reflex":"{}","potions":{},"manaPotions":{},"step":{},"menu":{}}})",
 			    i, PartyJsonString(PartyName(i)), PartyClassName(a), a.plractive, a.position.tile.x, a.position.tile.y, a._pHitPoints, a._pMaxHP, a._pMana, static_cast<int>(a._pmode), a.isWalking(),
 			    c.action, PartyOrderName(c.order), c.serial, c.walks, c.releases, c.target, c.focus, c.tile ? c.tile->x : -1, c.tile ? c.tile->y : -1,
 			    c.reflex != party_tactics::Reflex::None ? "reflex" : AwakenDrives(c) ? "awaken" : "rules",
-			    party_tactics::ReflexName(c.reflex != party_tactics::Reflex::None ? c.reflex : c.reflexes.ShowsDrink(PartyNow()) ? c.drink : c.reflex), c.step.kind, c.step.serial, c.step.done || !AwakenDrives(c),
-			    !c.step.done && !AwakenDrives(c) ? "expired" : c.step.ended, PartyMenu(i));
+			    party_tactics::ReflexName(c.reflex != party_tactics::Reflex::None ? c.reflex : c.reflexes.ShowsDrink(GameLogicTicks, PartyTps()) ? c.drink : c.reflex), PartyBeltPotions(a, true), PartyBeltPotions(a, false),
+			    party_steps::PartyStepJson(c.step.kind, c.step.serial, c.step.done || expired, expired ? "expired" : c.step.ended, c.step.startTick, expired ? std::optional<uint32_t>(GameLogicTicks) : c.step.endTick),
+			    PartyMenu(i));
 		}
 		return result + R"(],"monsters":)" + PartyNearMonsters() + "}";
 	}

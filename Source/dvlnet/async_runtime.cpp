@@ -77,6 +77,7 @@ constexpr uint8_t SurvivorsEquipIntent = 0xF4;
 std::array<uint32_t, MAX_PLRS> ItemHashes { };
 std::array<bool, MAX_PLRS> ItemHashValid { };
 constexpr uint8_t SurvivorsEpochIntent = 0xF5;
+constexpr uint8_t StashIntent = 0xF7; // 0xF6 is net::async::HirelingIntent
 // A command carries its original rolling frame, so a command already in flight
 // can still execute after the authority shifts its local simulation window.
 Bytes EncodeSurvivorsInput(std::span<const std::byte> payload, uint32_t epoch, uint64_t nonce, uint64_t rollingEpoch, int64_t originX, int64_t originY, uint64_t targetIdentity = 0)
@@ -198,7 +199,7 @@ bool InventoryMutationIntent(std::span<const std::byte> payload)
 		payload = payload.subspan(45);
 	}
 	const unsigned first = std::to_integer<uint8_t>(payload[0]);
-	if (first == UseInventoryIntent || first == StoreIntent || first == TargetItemIntent || first == SurvivorsEquipIntent || first == net::async::HirelingIntent) return true;
+	if (first == UseInventoryIntent || first == StoreIntent || first == TargetItemIntent || first == SurvivorsEquipIntent || first == StashIntent || first == net::async::HirelingIntent) return true;
 	const size_t offset = InputCommandOffset(payload);
 	if (payload.size() <= offset) return false;
 	switch (static_cast<_cmd_id>(payload[offset])) {
@@ -209,6 +210,16 @@ bool InventoryMutationIntent(std::span<const std::byte> payload)
 		return true;
 	default: return false;
 	}
+}
+
+// Whether the hand holds the item a joined player named. They alone know the seed of
+// gold they just split off a stack, so gold goes by its amount.
+bool HoldsItem(const Player &player, uint32_t seed, _item_indexes idx, uint16_t createInfo, int value)
+{
+	const Item &held = player.HoldItem;
+	if (held.isEmpty()) return false;
+	if (held._itype == ItemType::Gold) return idx == IDI_GOLD && held._ivalue == value;
+	return held.keyAttributesMatch(seed, idx, createInfo);
 }
 
 bool QueueRuntimeInput(std::span<const std::byte> payload)
@@ -1356,6 +1367,68 @@ bool AsyncNetUseInventoryItem(unsigned slot)
 	return true;
 }
 
+bool AsyncNetStash(const Item &putIn, const Item &takenOut, int goldOut)
+{
+	if (!AsyncNetEnabled() || AsyncNetIsAuthority()) return true;
+	std::array<ItemNetPack, 2> packed { };
+	PackNetItem(putIn, packed[0]);
+	PackNetItem(takenOut, packed[1]);
+	// The host refuses an item it cannot rebuild. Leave that one in the stash.
+	if (Item copy; !UnPackNetItem(*MyPlayer, packed[1], copy) || copy.isEmpty() != takenOut.isEmpty()) return false;
+	Codec request;
+	request.bytes.push_back(static_cast<std::byte>(StashIntent));
+	unsigned gold = static_cast<unsigned>(goldOut);
+	request.Fields(gold);
+	request.Raw(packed.data(), sizeof(packed));
+	if (!QueueRuntimeInput(request.bytes)) {
+		EventPlrMsg("Network input backlog is full; awaiting authority acknowledgement.");
+		return false;
+	}
+	Session.PumpInputs(SDL_GetTicks(), Send);
+	return true;
+}
+
+void ApplyAsyncStash(Player &player, const Item &putIn, const Item &takenOut, int goldOut)
+{
+	if (HoldsItem(player, putIn._iSeed, putIn.IDidx, putIn._iCreateInfo, putIn._ivalue)) player.HoldItem.clear();
+	// What left the stash exists only here now, so a hand or bag filled meanwhile must not lose it.
+	const auto give = [&player](Item given) {
+		if (player.HoldItem.isEmpty()) {
+			player.HoldItem = given;
+		} else if (!AutoPlaceItemInInventory(player, given)) {
+			if (const auto tile = FindAdjacentPositionForItem(player.position.tile, player._pdir)) PlaceItemInWorld(std::move(given), *tile);
+		}
+	};
+	if (!takenOut.isEmpty()) give(takenOut);
+	for (int left = AddGoldToInventory(player, goldOut); left > 0; left -= MaxGold) {
+		Item stack;
+		MakeGoldStack(stack, std::min(left, MaxGold));
+		give(stack);
+	}
+	CalcPlrInv(player, false);
+	player._pGold = CalculateGold(player);
+}
+
+void ApplyAsyncGoldStack(Player &player, Item &stack, int value)
+{
+	Item &held = player.HoldItem;
+	const int toHand = stack._ivalue - value;
+	if (value <= 0 || value > MaxGold) return;
+	if (toHand > 0) {
+		if (!held.isEmpty()) return;
+		MakeGoldStack(held, toHand);
+	} else {
+		if (held._itype != ItemType::Gold || held._ivalue < -toHand) return;
+		held._ivalue += toHand;
+		if (held._ivalue == 0)
+			held.clear();
+		else
+			SetPlrHandGoldCurs(held);
+	}
+	stack._ivalue = value;
+	SetPlrHandGoldCurs(stack);
+}
+
 bool AsyncNetHandlePacket(uint8_t sender, std::span<const std::byte> packet)
 {
 	if (packet.size() < 4) return false;
@@ -1572,6 +1645,20 @@ void AsyncNetBeforeTick()
 				if (applied && peer == MyPlayerId) RefreshStoreAfterTransaction();
 				return;
 			}
+			if (payload.size() == 5 + 2 * sizeof(ItemNetPack) && std::to_integer<uint8_t>(payload[0]) == StashIntent) {
+				Codec request { { }, std::span<const std::byte>(payload).subspan(1), 0, true };
+				unsigned goldOut = 0;
+				std::array<ItemNetPack, 2> packed;
+				request.Fields(goldOut);
+				request.Raw(packed.data(), sizeof(packed));
+				Item putIn, takenOut;
+				if (peer == MyPlayerId || IsSurvivorsMode() || goldOut > InventoryGridCells * static_cast<unsigned>(MaxGold)
+				    || !UnPackNetItem(player, packed[0], putIn) || !UnPackNetItem(player, packed[1], takenOut)) return;
+				ApplyingCommand = true;
+				ApplyAsyncStash(player, putIn, takenOut, static_cast<int>(goldOut));
+				ApplyingCommand = false;
+				return;
+			}
 			if (!IsIntent(type)) return;
 			if (!IsValidSpellIntent(player, type, payload)) return;
 			if (peer != MyPlayerId && (type == CMD_ADDSTR || type == CMD_ADDMAG || type == CMD_ADDDEX || type == CMD_ADDVIT)) {
@@ -1639,14 +1726,18 @@ void AsyncNetBeforeTick()
 				TCmdChItem message;
 				std::memcpy(&message, payload.data(), sizeof(message));
 				auto matches = [&](const Item &item) { return !item.isEmpty() && item.keyAttributesMatch(Swap32LE(message.def.dwSeed), static_cast<_item_indexes>(Swap16LE(message.def.wIndx)), Swap16LE(message.def.wCI)); };
-				Item *owned = matches(player.HoldItem) ? &player.HoldItem : nullptr;
+				const bool gold = Swap16LE(message.def.wIndx) == IDI_GOLD;
+				const int value = Swap16LE(message.item.wValue);
+				Item *owned = HoldsItem(player, Swap32LE(message.def.dwSeed), static_cast<_item_indexes>(Swap16LE(message.def.wIndx)), Swap16LE(message.def.wCI), value) ? &player.HoldItem : nullptr;
 				for (auto &item : player.InvBody)
 					if (matches(item)) owned = &item;
 				for (auto &item : player.InvList)
 					if (matches(item)) owned = &item;
 				for (auto &item : player.SpdList)
 					if (matches(item)) owned = &item;
-				if (owned) {
+				if (owned && owned != &player.HoldItem && gold && value != owned->_ivalue) {
+					ApplyAsyncGoldStack(player, *owned, value);
+				} else if (owned) {
 					Item moved = *owned, replaced;
 					if (type == CMD_CHANGEPLRITEMS && message.bLoc < NUM_INVLOC) {
 						replaced = player.InvBody[message.bLoc];
@@ -1665,7 +1756,7 @@ void AsyncNetBeforeTick()
 						}
 					}
 					if (owned == &player.HoldItem) {
-						if (matches(replaced))
+						if (replaced.keyAttributesMatch(moved._iSeed, moved.IDidx, moved._iCreateInfo))
 							player.HoldItem.clear();
 						else
 							player.HoldItem = replaced;
@@ -1675,7 +1766,7 @@ void AsyncNetBeforeTick()
 			} else if (peer != MyPlayerId && type == CMD_PUTITEM && payload.size() == sizeof(TCmdPItem)) {
 				TCmdPItem message;
 				std::memcpy(&message, payload.data(), sizeof(message));
-				if (player.HoldItem.keyAttributesMatch(Swap32LE(message.def.dwSeed), static_cast<_item_indexes>(Swap16LE(message.def.wIndx)), Swap16LE(message.def.wCI))) {
+				if (HoldsItem(player, Swap32LE(message.def.dwSeed), static_cast<_item_indexes>(Swap16LE(message.def.wIndx)), Swap16LE(message.def.wCI), Swap16LE(message.item.wValue))) {
 					if (!SurvivorsCanTransferCoopGround(peer)) {
 						// The pickup that preceded this drop already removed the item
 						// from its old slot. Return it if there is room; otherwise retain
@@ -1695,6 +1786,8 @@ void AsyncNetBeforeTick()
 			} else {
 				AsyncNetApplyNativeCommands(peer, payload.data(), payload.size());
 			}
+			// Gold that went to the hand, the stash or the floor is no longer theirs to spend.
+			if (peer != MyPlayerId) player._pGold = CalculateGold(player);
 
 			ApplyingCommand = false;
 		});

@@ -14,6 +14,7 @@
 #include "control/control.hpp"
 #include "controls/plrctrls.h"
 #include "cursor.h"
+#include "dvlnet/async_runtime.h"
 #include "engine/clx_sprite.hpp"
 #include "engine/load_clx.hpp"
 #include "engine/rectangle.hpp"
@@ -125,6 +126,8 @@ void CheckStashPaste(Point cursorPosition)
 	if (player.HoldItem._itype == ItemType::Gold) {
 		if (Stash.gold > std::numeric_limits<int>::max() - player.HoldItem._ivalue)
 			return;
+		if (!AsyncNetStash(player.HoldItem, {}))
+			return;
 		Stash.gold += player.HoldItem._ivalue;
 		player.HoldItem.clear();
 		PlaySFX(SfxID::ItemGold);
@@ -153,6 +156,9 @@ void CheckStashPaste(Point cursorPosition)
 		}
 		return; // Found a second item
 	}
+
+	if (!AsyncNetStash(player.HoldItem, stashIndex == StashStruct::EmptyCell ? Item {} : Stash.stashList[stashIndex]))
+		return;
 
 	PlaySFX(ItemInvSnds[ItemCAnimTbl[player.HoldItem._iCurs]]);
 
@@ -216,6 +222,8 @@ void CheckStashCut(Point cursorPosition, bool automaticMove)
 
 	const StashStruct::StashCell iv = Stash.GetItemIdAtPosition(slot);
 	if (iv != StashStruct::EmptyCell) {
+		if (!AsyncNetStash({}, Stash.stashList[iv]))
+			return;
 		holdItem = Stash.stashList[iv];
 		if (automaticMove) {
 			if (CanBePlacedOnBelt(player, holdItem)) {
@@ -227,6 +235,8 @@ void CheckStashCut(Point cursorPosition, bool automaticMove)
 
 		if (!automaticMove || automaticallyMoved) {
 			Stash.RemoveStashItem(iv);
+		} else {
+			AsyncNetStash(holdItem, {}); // It didn't fit, so it goes back
 		}
 	}
 
@@ -255,14 +265,16 @@ void CheckStashCut(Point cursorPosition, bool automaticMove)
 	}
 }
 
+} // namespace
+
 void WithdrawGold(Player &player, int amount)
 {
+	if (!AsyncNetStash({}, {}, amount))
+		return;
 	AddGoldToInventory(player, amount);
 	Stash.gold -= amount;
 	Stash.dirty = true;
 }
-
-} // namespace
 
 Point GetStashSlotCoord(Point slot)
 {
@@ -296,7 +308,12 @@ void TransferItemToInventory(Player &player, uint16_t itemId)
 		return;
 	}
 
-	if (!AutoPlaceItemInInventory(player, item)) {
+	if (!AsyncNetStash({}, item)) {
+		return;
+	}
+
+	if (!AutoPlaceItemInInventory(player, item, true)) {
+		AsyncNetStash(item, {}); // It didn't fit, so it goes back
 		player.SaySpecific(HeroSpeech::IHaveNoRoom);
 		return;
 	}
@@ -498,6 +515,15 @@ bool UseStashItem(uint16_t c)
 	}
 
 	if (item->_iMiscId > IMISC_RUNEFIRST && item->_iMiscId < IMISC_RUNELAST && leveltype == DTYPE_TOWN) {
+		return true;
+	}
+
+	if (AsyncNetEnabled() && !AsyncNetIsAuthority()) {
+		// The host applies what a joined player uses, from their inventory.
+		const int slot = INVITEM_INV_FIRST + MyPlayer->_pNumInv;
+		TransferItemToInventory(*MyPlayer, c);
+		if (slot < INVITEM_INV_FIRST + MyPlayer->_pNumInv)
+			UseInvItem(slot);
 		return true;
 	}
 

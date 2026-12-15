@@ -66,6 +66,7 @@
 #include "tables/monstdat.h"
 #include "utils/display.h"
 #include "utils/log.hpp"
+#include "utils/str_cat.hpp"
 #include "utils/ui_fwd.h"
 #include "utils/utf8.hpp"
 
@@ -97,6 +98,8 @@ bool Abandoned = false;
 int ExitStatus = 0;
 /** The game presented a frame: fatal errors are shown in the UI layer from now on. */
 bool PresentedOnce = false;
+/** Why the game stopped before its first frame: the first fatal error's title and text (StartGameThread). */
+std::string StartFailure;
 
 uint32_t VirtualClockMs = 1;
 uint32_t TicksSinceTake = 0;
@@ -369,13 +372,23 @@ bool StartGameThread(int argc, char **argv)
 	CurrentTurn = Turn::Host;
 	AutoStartPending = Options.resumeLast || !Options.heroName.empty();
 	AutoStartTaken = false;
+	StartFailure.clear();
 	if (!CreateGameThread()) {
-		LogError("HostInit: cannot create the game thread");
+		StartFailure = "cannot create the game thread";
+		LogError("HostInit: {}", StartFailure);
 		return false;
 	}
 	ThreadRunning = true;
 	ResumeGameThread();
+	// The game thread wrote StartFailure before it handed the turn back (FinishGameThread takes TurnMutex).
+	if (Finished && StartFailure.empty())
+		StartFailure = StrCat("the game stopped before its first frame (exit status ", ExitStatus, ")");
 	return !Finished;
+}
+
+const std::string &StartGameFailure()
+{
+	return StartFailure;
 }
 
 void ResumeGameThread()
@@ -562,8 +575,11 @@ void OnGameQuit(int exitStatus)
 	std::abort(); // unreachable
 }
 
-bool ShowFatalDialogs()
+bool ShowFatalDialogs(std::string_view title, std::string_view body)
 {
+	// Only the first: shutting down after it can raise more.
+	if (!PresentedOnce && StartFailure.empty())
+		StartFailure = StrCat(title, ": ", body);
 #if !defined(_WIN32) && !defined(__ANDROID__) && !defined(__EMSCRIPTEN__)
 	// Called when the game hits a fatal error (app_fatal, a failed assertion): log where it came from, the host keeps
 	// running and the player only sees the game's error dialog.

@@ -38,7 +38,9 @@ inline constexpr std::array SoloPartyCommands {
  * accepted, and each step says why it ended (`step.ended`). 3: each companion reports its `name`, `class`, `maxhp` and
  * `reflex`; a survival reflex (drink, retreat, recover) preempts the order and any step (`decidedBy` "reflex", a step ends
  * "reflex", a step sent meanwhile is refused); menus add `retreat`, `strike` (melee `engage`) and a melee `approach`, and
- * offer `regroup` to a hurt companion under any order but move. 4: the order number is called `serial`.
+ * offer `regroup` to a hurt companion under any order but move. 4: the order number is called `serial`. Protocol 5 (still reported as 4 until it is final): `tick`, `tps`, `level`, `setLevel` and `view`
+ * ("team") at the top level; each companion's belt `potions` and `manaPotions`; each step's `startTick` and `endTick`
+ * (game ticks; no `endTick` while it runs).
  */
 inline constexpr int AwakenPartyProtocol = 4;
 

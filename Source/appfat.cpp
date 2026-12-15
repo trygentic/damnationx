@@ -64,8 +64,8 @@ void FreeDlg()
 void DisplayFatalErrorAndExit(std::string_view title, std::string_view body)
 {
 	FreeDlg();
-	if (!host::ShowFatalDialogs()) {
-		LogError("{}: {}", title, body); // HostInit reports the failure
+	if (!host::ShowFatalDialogs(title, body)) {
+		LogError("{}: {}", title, body); // HostInit fails with this as its reason (HostInitError)
 		diablo_quit(1);
 	}
 	UiErrorOkDialog(title, body);

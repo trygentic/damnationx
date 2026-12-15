@@ -19,6 +19,7 @@ constexpr bool AsyncNetNeedsInitialSnapshot(bool enabled, bool authority, uint64
 {
 	return enabled && !authority && installedSnapshots == 0;
 }
+struct Item;
 struct Player;
 struct Monster;
 enum class SpellID : int8_t;
@@ -71,6 +72,17 @@ enum class AsyncStoreAction : uint8_t { SmithBuy,
 bool AsyncNetStoreTransaction(AsyncStoreAction action, unsigned index, uint32_t seed);
 // Called only by the authority after ordered input validation.
 bool ApplyAsyncStoreTransaction(Player &player, AsyncStoreAction action, unsigned index, uint32_t seed);
+
+// The stash lives on each player's own machine, so a joined player tells the host
+// what passes between it and their hero: the held item that went in, the item that
+// came out into the hand, and gold that came out into the inventory. Any may be empty.
+// False when the host cannot be told, so nothing may move. Always true for the host
+// and outside multiplayer, where the stash and the hero are on one machine.
+bool AsyncNetStash(const Item &putIn, const Item &takenOut, int goldOut = 0);
+// Called only by the authority after ordered input validation.
+void ApplyAsyncStash(Player &player, const Item &putIn, const Item &takenOut, int goldOut = 0);
+// Authority: a joined player split gold off a stack into the hand, or topped it up from there.
+void ApplyAsyncGoldStack(Player &player, Item &stack, int value);
 
 bool AsyncNetHandlePacket(uint8_t sender, std::span<const std::byte> packet);
 // Render-only offset; simulation and collision always use authoritative state.

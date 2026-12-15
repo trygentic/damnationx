@@ -109,6 +109,7 @@ set(tests
   spell_ui_test
   char_panel_test
   game_menu_test
+  diabloui_test
   renderer_test
   scrollrt_golden_test
   ui_scale_hit_test

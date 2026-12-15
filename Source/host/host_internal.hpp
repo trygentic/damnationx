@@ -42,6 +42,8 @@ extern DVL_API_FOR_TEST HostOptions Options;
 
 /** Starts DiabloMain on the game thread and waits until it presented its first frame or gave up. */
 bool StartGameThread(int argc, char **argv);
+/** Why the last StartGameThread returned false: the game's first fatal error ("title: text") or how it stopped. */
+const std::string &StartGameFailure();
 /** Lets the game thread run until it presents its next frame (or finishes). Host thread only. */
 void ResumeGameThread();
 /** Advances the virtual tick clock (HostTick). */

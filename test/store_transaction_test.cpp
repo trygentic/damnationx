@@ -1341,6 +1341,79 @@ TEST_F(StoreTransactionTest, AuthorityOwnHeroPaysFromItsStash)
 	Towners = std::move(savedTowners);
 }
 
+namespace {
+int CountSeed(const Player &player, uint32_t seed)
+{
+	int count = 0;
+	for (int i = 0; i < player._pNumInv; ++i)
+		count += player.InvList[i]._iSeed == seed ? 1 : 0;
+	return count;
+}
+} // namespace
+
+// Discord (beta 15): selling or buying "sometimes" needed a second Yes, and the item stayed on the page. The page shows
+// the old stock and inventory until the host applies a request, and each sale or purchase moves items, so a second
+// request made from that page names a row or slot that now holds something else.
+TEST_F(StoreTransactionTest, AuthorityAppliesQuickSalesFromOnePage)
+{
+	auto savedTowners = std::move(Towners);
+	Towners.emplace_back();
+	Towners.back()._ttype = TOWN_SMITH;
+	Towners.back().position = MyPlayer->position.tile;
+	StripPlayer();
+	for (const uint32_t seed : { 1111U, 2222U }) {
+		Item sword = MakeSellableSword();
+		sword._iSeed = seed;
+		ASSERT_TRUE(AutoPlaceItemInInventory(*MyPlayer, sword));
+	}
+	{
+		ScopedAsyncAuthorityForTest authority;
+		OpenVendor(TalkID::SmithSell);
+		SelectItemAtIndex(0);
+		ASSERT_EQ(ActiveStore, TalkID::Confirm);
+		ConfirmYes();
+		SelectItemAtIndex(1); // the page still lists the first sword
+		ASSERT_EQ(ActiveStore, TalkID::Confirm);
+		ConfirmYes();
+		for (int tick = 0; tick < 8; ++tick)
+			AsyncNetBeforeTick();
+		EXPECT_EQ(CountSeed(*MyPlayer, 1111), 0);
+		EXPECT_EQ(CountSeed(*MyPlayer, 2222), 0) << "The second sale lands too";
+		EXPECT_GT(MyPlayer->_pGold, 0);
+	}
+	Towners = std::move(savedTowners);
+}
+
+TEST_F(StoreTransactionTest, AuthorityAppliesQuickPurchasesFromOnePage)
+{
+	PopulateVendors();
+	auto savedTowners = std::move(Towners);
+	Towners.emplace_back();
+	Towners.back()._ttype = TOWN_SMITH;
+	Towners.back().position = MyPlayer->position.tile;
+	ASSERT_GE(SmithItems.size(), 3U);
+	const uint32_t first = SmithItems[0]._iSeed;
+	const uint32_t second = SmithItems[1]._iSeed;
+	StripPlayer();
+	Stash.gold = 200000;
+	{
+		ScopedAsyncAuthorityForTest authority;
+		OpenVendor(TalkID::SmithBuy);
+		SelectItemAtIndex(0);
+		ASSERT_EQ(ActiveStore, TalkID::Confirm);
+		ConfirmYes();
+		SelectItemAtIndex(1); // the page still lists the first item
+		ASSERT_EQ(ActiveStore, TalkID::Confirm);
+		ConfirmYes();
+		for (int tick = 0; tick < 8; ++tick)
+			AsyncNetBeforeTick();
+		EXPECT_EQ(CountSeed(*MyPlayer, first), 1);
+		EXPECT_EQ(CountSeed(*MyPlayer, second), 1) << "The item chosen second is bought, not the one after it";
+	}
+	Stash.gold = 0;
+	Towners = std::move(savedTowners);
+}
+
 // Discord: gear dropped on death vanished and chests refilled after the host came back to a level.
 TEST_F(StoreTransactionTest, AsyncAuthorityKeepsTheLevelsItLeaves)
 {

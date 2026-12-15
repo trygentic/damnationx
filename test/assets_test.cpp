@@ -2,6 +2,8 @@
 
 #include <array>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
 #include <vector>
 
@@ -36,6 +38,9 @@ protected:
 	{
 		for (const std::string &file : createdFiles_)
 			RemoveFile(file.c_str());
+		// The folders the files were created in go too, so no test leaves a `Test_...` tree in the working directory.
+		std::error_code ignored;
+		std::filesystem::remove_all(root_, ignored);
 		OverridePaths = savedOverridePaths_;
 		paths::SetAssetsPath(savedAssetsPath_);
 	}
@@ -252,6 +257,112 @@ TEST_F(Diablo2HeroVoiceLookupTest, FindAssetSkipsPackVoicesUnlessEnabled)
 	EXPECT_TRUE(FindAsset("sfx\\sorceror\\mage13.wav").ok());
 
 	SetDiablo2HeroVoices(saved);
+}
+
+TEST(SoundPackNameTest, OnlyTheImportedDiablo2PacksAreSoundPacks)
+{
+	EXPECT_TRUE(IsSoundPackModName("d2sounds"));
+	EXPECT_TRUE(IsSoundPackModName("d2r-sounds-classic"));
+	EXPECT_TRUE(IsSoundPackModName("d2r-sounds-advanced"));
+	EXPECT_FALSE(IsSoundPackModName("d2r-sounds"));
+	EXPECT_FALSE(IsSoundPackModName("hf"));
+}
+
+/**
+ * A chosen sound folder (`--sound-dir`) is where the imported sound packs are read from while there is one. The
+ * managed mods folder (`<pref path>/mods/`) is not read for them then, and nothing is copied between the two.
+ */
+class ChosenSoundFolderTest : public HasLooseLogicAssetsTest {
+protected:
+	void SetUp() override
+	{
+		HasLooseLogicAssetsTest::SetUp();
+		savedPrefPath_ = paths::PrefPath();
+		savedSoundPackDirectory_ = GetSoundPackDirectory();
+		paths::SetPrefPath(root_ + "pref" DIRECTORY_SEPARATOR_STR);
+		SetSoundPackDirectory("");
+	}
+
+	void TearDown() override
+	{
+		SetSoundPackDirectory(savedSoundPackDirectory_);
+		LoadModArchives({});
+		paths::SetPrefPath(savedPrefPath_);
+		HasLooseLogicAssetsTest::TearDown();
+	}
+
+	/** Writes `contents` to `root_ + relativePath`, creating the folders as needed. */
+	void WriteFile(const std::string &relativePath, const std::string &contents)
+	{
+		CreateFile(relativePath);
+		std::ofstream(root_ + relativePath, std::ios::binary) << contents;
+	}
+
+	std::string savedPrefPath_;
+	std::string savedSoundPackDirectory_;
+};
+
+TEST_F(ChosenSoundFolderTest, KeepsOneTrailingSeparatorOnTheChosenFolder)
+{
+	SetSoundPackDirectory("sounds" DIRECTORY_SEPARATOR_STR "my packs");
+	EXPECT_EQ(GetSoundPackDirectory(), "sounds" DIRECTORY_SEPARATOR_STR "my packs" DIRECTORY_SEPARATOR_STR);
+	SetSoundPackDirectory("sounds" DIRECTORY_SEPARATOR_STR "my packs" DIRECTORY_SEPARATOR_STR);
+	EXPECT_EQ(GetSoundPackDirectory(), "sounds" DIRECTORY_SEPARATOR_STR "my packs" DIRECTORY_SEPARATOR_STR);
+	SetSoundPackDirectory("");
+	EXPECT_TRUE(GetSoundPackDirectory().empty());
+}
+
+TEST_F(ChosenSoundFolderTest, WithoutAChosenFolderTheManagedPackIsUsed)
+{
+	const std::string sep = DIRECTORY_SEPARATOR_STR;
+	WriteFile("pref" + sep + "mods" + sep + "d2r-sounds-classic" + sep + "manifest.ini", "[mod]\nname=Managed\n");
+	WriteFile("pref" + sep + "mods" + sep + "d2r-sounds-classic" + sep + "sfx" + sep + "misc" + sep + "walk2.wav", "managed");
+
+	LoadModArchives({ { "d2r-sounds-classic" } });
+	EXPECT_TRUE(FindAsset("sfx\\misc\\walk2.wav").ok());
+	EXPECT_EQ(ReadModManifestByName("d2r-sounds-classic").name, "Managed");
+}
+
+TEST_F(ChosenSoundFolderTest, PlaysThePackFromTheChosenFolderNotTheManagedCopy)
+{
+	const std::string sep = DIRECTORY_SEPARATOR_STR;
+	WriteFile("chosen" + sep + "d2r-sounds-classic" + sep + "manifest.ini", "[mod]\nname=Chosen\n");
+	WriteFile("chosen" + sep + "d2r-sounds-classic" + sep + "sfx" + sep + "misc" + sep + "walk1.wav", "chosen");
+	WriteFile("pref" + sep + "mods" + sep + "d2r-sounds-classic" + sep + "manifest.ini", "[mod]\nname=Managed\n");
+	WriteFile("pref" + sep + "mods" + sep + "d2r-sounds-classic" + sep + "sfx" + sep + "misc" + sep + "walk2.wav", "managed");
+
+	SetSoundPackDirectory(root_ + "chosen" + sep);
+	LoadModArchives({ { "d2r-sounds-classic" } });
+	EXPECT_TRUE(FindAsset("sfx\\misc\\walk1.wav").ok());
+	EXPECT_FALSE(FindAsset("sfx\\misc\\walk2.wav").ok());
+	EXPECT_EQ(ReadModManifestByName("d2r-sounds-classic").name, "Chosen");
+}
+
+TEST_F(ChosenSoundFolderTest, PlaysTheDiablo2PackFromTheChosenFolderNotTheManagedCopy)
+{
+	const std::string sep = DIRECTORY_SEPARATOR_STR;
+	WriteFile("chosen" + sep + "d2sounds" + sep + "manifest.ini", "[mod]\nname=Chosen\n");
+	WriteFile("chosen" + sep + "d2sounds" + sep + "sfx" + sep + "misc" + sep + "walk1.wav", "chosen");
+	WriteFile("pref" + sep + "mods" + sep + "d2sounds" + sep + "manifest.ini", "[mod]\nname=Managed\n");
+	WriteFile("pref" + sep + "mods" + sep + "d2sounds" + sep + "sfx" + sep + "misc" + sep + "walk2.wav", "managed");
+
+	SetSoundPackDirectory(root_ + "chosen" + sep);
+	LoadModArchives({ { "d2sounds" } });
+	EXPECT_TRUE(FindAsset("sfx\\misc\\walk1.wav").ok());
+	EXPECT_FALSE(FindAsset("sfx\\misc\\walk2.wav").ok());
+	EXPECT_EQ(ReadModManifestByName("d2sounds").name, "Chosen");
+}
+
+TEST_F(ChosenSoundFolderTest, ChosenFolderWithoutThePackDoesNotFallBackToTheManagedCopy)
+{
+	const std::string sep = DIRECTORY_SEPARATOR_STR;
+	WriteFile("pref" + sep + "mods" + sep + "d2r-sounds-classic" + sep + "manifest.ini", "[mod]\nname=Managed\n");
+	WriteFile("pref" + sep + "mods" + sep + "d2r-sounds-classic" + sep + "sfx" + sep + "misc" + sep + "walk2.wav", "managed");
+
+	SetSoundPackDirectory(root_ + "missing" + sep);
+	LoadModArchives({ { "d2r-sounds-classic" } });
+	EXPECT_FALSE(FindAsset("sfx\\misc\\walk2.wav").ok());
+	EXPECT_TRUE(ReadModManifestByName("d2r-sounds-classic").name.empty());
 }
 #endif // !UNPACKED_MPQS
 

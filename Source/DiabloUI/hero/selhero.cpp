@@ -111,7 +111,7 @@ void SelheroSetStats()
 
 void RenderDifficultyIndicators()
 {
-	if (!selhero_isSavegame)
+	if (!selhero_isSavegame || !DifficultyIndicator)
 		return;
 	const uint16_t width = (*DifficultyIndicator)[0].width();
 	const uint16_t height = (*DifficultyIndicator)[0].height();

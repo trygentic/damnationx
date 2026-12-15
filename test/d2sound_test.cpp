@@ -21,8 +21,10 @@
 
 #include "d2sound/d2_mpq.hpp"
 #include "d2sound/d2sound_import.hpp"
+#include "engine/assets.hpp"
 #include "engine/sound.h"
 #include "utils/audio_format.hpp"
+#include "utils/paths.h"
 #include "utils/sdl_compat.h"
 #include "utils/soundsample.h"
 #include "utils/stdcompat/shared_ptr_array.hpp"
@@ -197,6 +199,34 @@ TEST(D2SoundImportJobTest, FailsWithoutArchives)
 	while (job.Step(std::chrono::seconds(1)) < 100) { }
 	EXPECT_EQ(job.Result().error, D2SoundImportError::OpenArchivesFailed);
 	EXPECT_FALSE(job.Result().ok());
+	std::filesystem::remove_all(root);
+}
+
+/** While a sound folder is chosen (`--sound-dir`), a pack counts as imported only when that folder holds it. */
+TEST(D2SoundSoundPackFolderTest, ImportedCheckFollowsTheChosenFolder)
+{
+	const std::filesystem::path root = std::filesystem::temp_directory_path() / "dvl_d2sound_chosen_folder_test";
+	std::filesystem::remove_all(root);
+	const std::string savedPrefPath = paths::PrefPath();
+	const std::string savedSoundPackDirectory = GetSoundPackDirectory();
+	paths::SetPrefPath((root / "pref").string());
+	const auto writeManifest = [](const std::filesystem::path &folder) {
+		std::filesystem::create_directories(folder);
+		std::ofstream(folder / "manifest.ini") << "[mod]\nname=Test\n";
+	};
+	writeManifest(root / "chosen" / "d2r-sounds-classic");
+	writeManifest(root / "pref" / "mods" / "d2r-sounds-advanced");
+
+	SetSoundPackDirectory((root / "chosen").string());
+	EXPECT_TRUE(IsSoundPackImported(SoundPack::Diablo2ResurrectedClassic));
+	// The managed mods folder is not looked in while a folder is chosen, so the pack is not copied into it.
+	EXPECT_FALSE(IsSoundPackImported(SoundPack::Diablo2ResurrectedAdvanced));
+
+	SetSoundPackDirectory(savedSoundPackDirectory);
+	EXPECT_FALSE(IsSoundPackImported(SoundPack::Diablo2ResurrectedClassic));
+	EXPECT_TRUE(IsSoundPackImported(SoundPack::Diablo2ResurrectedAdvanced));
+
+	paths::SetPrefPath(savedPrefPath);
 	std::filesystem::remove_all(root);
 }
 

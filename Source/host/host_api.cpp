@@ -66,6 +66,8 @@ std::vector<char *> GameArgPointers;
 std::string SoundPathBuffer;
 /** Set by RequestClipboard on the game thread, taken between ticks by HostTakeClipboardText. */
 std::string PendingClipboard;
+/** Why the last HostInit returned false (HostInitError). */
+std::string InitError;
 
 /** Splits the host's own options off argv (host_api.hpp lists them). */
 void ParseArgs(int argc, const char *const *argv)
@@ -180,12 +182,15 @@ void HostSetAndroidJavaVm(uintptr_t javaVm)
 
 bool HostInit(const HostInitParams &params)
 {
+	InitError.clear();
 	if (params.apiVersion == 0 || params.apiVersion > kHostApiVersion) {
-		LogError("HostInit: contract version {} not supported (this game implements 1..{})", params.apiVersion, kHostApiVersion);
+		InitError = StrCat("contract version ", params.apiVersion, " not supported (this game implements 1..", kHostApiVersion, ")");
+		LogError("HostInit: {}", InitError);
 		return false;
 	}
 	if (Initialized || Active) {
-		LogError("HostInit: the game is already running (one HostInit per process)");
+		InitError = "the game is already running (one HostInit per process)";
+		LogError("HostInit: {}", InitError);
 		return false;
 	}
 	ApiVersionInUse = params.apiVersion;
@@ -203,11 +208,28 @@ bool HostInit(const HostInitParams &params)
 	ResetHostMenu();
 	if (!StartGameThread(static_cast<int>(GameArgPointers.size()) - 1, GameArgPointers.data())) {
 		// Missing game data, a bad option or another fatal error before the first frame (logged by the game).
+		InitError = StartGameFailure();
 		StopGameThread();
 		Active = false;
 		return false;
 	}
 	return true;
+}
+
+const char *HostInitError()
+{
+	return InitError.c_str();
+}
+
+void HostShowError(const std::string &title, const std::string &text)
+{
+#ifdef USE_SDL1
+	(void)title;
+	(void)text;
+#else
+	// Allowed before SDL_Init and without a window, like the Unrest launch check's message (unrest_required.cpp).
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), text.c_str(), nullptr);
+#endif
 }
 
 bool HostRequireUnrestLaunch(const std::string &tokenPath, bool exempt)

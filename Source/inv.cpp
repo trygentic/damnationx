@@ -1633,7 +1633,7 @@ void TransferItemToStash(Player &player, int location)
 		return;
 	}
 
-	const Item &item = GetInventoryItem(player, location);
+	const Item item = GetInventoryItem(player, location);
 	if (!AutoPlaceItemInStash(item, true)) {
 		player.SaySpecific(HeroSpeech::WhereWouldIPutThis);
 		return;
@@ -1648,6 +1648,8 @@ void TransferItemToStash(Player &player, int location)
 		player.RemoveInvItem(location - INVITEM_INV_FIRST);
 	else
 		player.RemoveSpdBarItem(location - INVITEM_BELT_FIRST);
+	// The removal put the item in the host's copy of this player's hand. It went on into the stash.
+	AsyncNetStash(item, {});
 }
 
 bool SurvivorsEquipInventoryItem(Player &player, unsigned index, uint32_t seed)
@@ -2297,6 +2299,7 @@ void CloseStash()
 				// to not have room for the item all 3 cases are extremely unlikely
 				app_fatal(_("No room for item"));
 			}
+			AsyncNetStash(myPlayer.HoldItem, {}); // Only the stash leaves it in the host's copy of the hand
 			PlaySFX(ItemInvSnds[ItemCAnimTbl[myPlayer.HoldItem._iCurs]]);
 		}
 		myPlayer.HoldItem.clear();

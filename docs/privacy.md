@@ -122,6 +122,8 @@ A report contains:
 
 - the error, or the crash with the code that was running (a stack trace);
 - the release, the operating system, the processor type and the device model;
+- from the game, the graphics card's model, its driver version and the
+  graphics API the game draws with;
 - on macOS and Windows, when the game itself crashes, a minidump: a copy of part
   of the game's memory at that moment. It can hold file paths on your computer,
   which may contain your user name, and other data the game had in memory;

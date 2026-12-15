@@ -3,8 +3,9 @@
 //! send. The launcher and the game host share this file; on macOS and Windows the host adds minidumps of native
 //! crashes.
 //!
-//! A report holds the panic or crash with its stack, the release, the OS, CPU architecture and device model. It
-//! holds no user, IP address, host name, session or performance trace, and the home folder reads as `~` in all of
+//! A report holds the panic or crash with its stack, the release, the OS, CPU architecture and device model, and from
+//! the game the GPU, its driver and graphics API (host/damnationx_host/src/gpu.rs). It holds no user, IP address,
+//! host name, session or performance trace, and the home folder reads as `~` in all of
 //! the event's text (a minidump's own bytes are not rewritten). As with usage statistics (Source/usage_terms.hpp), only a start from the Unrest launcher after its
 //! terms were accepted reports, and DAMNATIONX_CRASH_REPORTS=0 turns reports off.
 

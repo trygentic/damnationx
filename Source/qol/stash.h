@@ -94,6 +94,8 @@ void CheckStashButtonPress(Point mousePosition);
 
 void StartGoldWithdraw();
 void WithdrawGoldKeyPress(SDL_Keycode vkey);
+/** Moves gold from the stash to the inventory. The caller checks there is room (RoomForGold). */
+void WithdrawGold(Player &player, int amount);
 void DrawGoldWithdraw(const Surface &out);
 void CloseGoldWithdraw();
 bool HandleGoldWithdrawTextInputEvent(const SDL_Event &event);

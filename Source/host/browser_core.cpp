@@ -51,6 +51,7 @@ EMSCRIPTEN_KEEPALIVE const HostFrame * dx_host_snapshot() { return &HostSnapshot
 // Completed results remain addressable across the two independent WASM heaps.
 // The thread rendezvous finishes before these getters are read by the frontend.
 EMSCRIPTEN_KEEPALIVE bool dx_host_init_result() { return BrowserInitResult; }
+EMSCRIPTEN_KEEPALIVE const char * dx_host_init_error() { return HostInitError(); }
 EMSCRIPTEN_KEEPALIVE const HostTickResult * dx_host_tick_result() { return &BrowserTickResult; }
 EMSCRIPTEN_KEEPALIVE void dx_host_shutdown() { HostShutdown(); }
 EMSCRIPTEN_KEEPALIVE const char * dx_host_sound_path(uint32_t sound_id) { return HostSoundPath(sound_id); }

@@ -23,9 +23,24 @@ TEST(SoloPartyTactics, DrinksWhenHurtOrSwarmedButOnePotionAtATime)
 	EXPECT_EQ(ChooseReflex(swarmed, memory, 0), Reflex::None);
 	swarmed.inReach = 2;
 	EXPECT_EQ(ChooseReflex(swarmed, memory, 0), Reflex::DrinkHealing);
-	memory.Drank(1000);
-	EXPECT_NE(ChooseReflex(Hurt(10), memory, 1000 + DrinkGapMs - 1), Reflex::DrinkHealing);
-	EXPECT_EQ(ChooseReflex(Hurt(10), memory, 1000 + DrinkGapMs), Reflex::DrinkHealing);
+	memory.Drank(100);
+	EXPECT_NE(ChooseReflex(Hurt(10), memory, 100 + DrinkGapTicks() - 1), Reflex::DrinkHealing);
+	EXPECT_EQ(ChooseReflex(Hurt(10), memory, 100 + DrinkGapTicks()), Reflex::DrinkHealing);
+	EXPECT_TRUE(memory.ShowsDrink(100 + DrinkShownTicks() - 1));
+	EXPECT_FALSE(memory.ShowsDrink(100 + DrinkShownTicks()));
+	// Scales with the game's tick rate, and falls back to DefaultTps when tps is 0.
+	EXPECT_EQ(DrinkGapTicks(0), DrinkGapTicks(DefaultTps));
+	EXPECT_EQ(DrinkShownTicks(0), DrinkShownTicks(DefaultTps));
+	constexpr uint32_t FastTps = 30;
+	EXPECT_EQ(DrinkGapTicks(FastTps), 45U);
+	EXPECT_EQ(DrinkShownTicks(FastTps), 30U);
+	EXPECT_NE(ChooseReflex(Hurt(10), memory, 100 + DrinkGapTicks(FastTps) - 1, FastTps), Reflex::DrinkHealing);
+	EXPECT_EQ(ChooseReflex(Hurt(10), memory, 100 + DrinkGapTicks(FastTps), FastTps), Reflex::DrinkHealing);
+	EXPECT_TRUE(memory.ShowsDrink(100 + DrinkShownTicks(FastTps) - 1, FastTps));
+	EXPECT_FALSE(memory.ShowsDrink(100 + DrinkShownTicks(FastTps), FastTps));
+	// A tick rollback (new game or reload) clears stale cooldown and drink indicator state.
+	EXPECT_TRUE(memory.MayDrink(10, FastTps));
+	EXPECT_FALSE(memory.ShowsDrink(10, FastTps));
 }
 
 TEST(SoloPartyTactics, CasterOutOfManaDrinksOnlyWithEnemiesAbout)

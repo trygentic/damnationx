@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 #include "engine/point.hpp"
 
@@ -56,8 +57,9 @@ uint32_t GameClockMs();
 void OnGameTick();
 /** diablo_quit: ends the game thread instead of the process. Never returns. */
 [[noreturn]] void OnGameQuit(int exitStatus);
-/** Fatal errors show the game's error dialog only once the host is presenting frames (HostInit returns false before). */
-bool ShowFatalDialogs();
+/** Fatal errors show the game's error dialog only once the host is presenting frames. Before, HostInit returns false
+ * and the first error's title and text are its reason (HostInitError). */
+bool ShowFatalDialogs(std::string_view title, std::string_view body);
 
 /** CheckCursMove: the tile the host's 3D pick hit; false when the host sends no pick (classic picking runs). */
 bool VoicePointerTile(Point &tile);
@@ -121,7 +123,7 @@ inline void OnPresent() { }
 inline uint32_t GameClockMs() { return 0; }
 inline void OnGameTick() { }
 inline void OnGameQuit(int) { }
-inline bool ShowFatalDialogs() { return true; }
+inline bool ShowFatalDialogs(std::string_view, std::string_view) { return true; }
 inline bool VoicePointerTile(Point &) { return false; }
 inline bool VoiceHasFocus() { return false; }
 inline bool PickedTile(Point &) { return false; }

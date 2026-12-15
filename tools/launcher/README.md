@@ -161,10 +161,20 @@ installation. This separate action imports both the Classic and Remastered sound
 packs through the game's native C++ importer. It does not need a D2R
 graphics conversion. Both packs show their imported sample count and readiness.
 
-Choose **Diablo (original)**, **D2R Classic**, or **D2R Remastered** in the sound
-pack selector. A successful import selects Remastered; returning to original
-audio disables the imported packs. The launcher keeps the native sound option
-and enabled sound mods in sync for both the Toxoid and classic runtimes.
+Choose **Diablo (original)**, **Diablo II**, **D2R Classic**, or **D2R Remastered**
+in the sound pack selector. A successful import selects Remastered; returning to
+original audio disables the imported packs. The launcher keeps the native sound
+option and enabled sound mods in sync for both the Toxoid and classic runtimes.
+
+**Use folder…** picks a folder that already holds imported packs (`d2sounds`,
+`d2r-sounds-classic` or `d2r-sounds-advanced`) and reads it in place: nothing is
+copied into the sound library. While a folder is chosen, the launcher's own
+imports are off and go to the sound library. The game's Options > Audio import
+still writes into the chosen folder, replacing files of the same name; a cancelled
+or failed import removes that pack's `manifest.ini`, so the pack reads as not
+imported until it is imported again. **Use sound library** returns to the default.
+The Diablo II pack is not a D2R asset, so the D2R switch in Library does not turn
+it off.
 
 The sound worker stages both packs outside the owned installation, validates
 their completed manifests and audio containers, and holds the destination's
@@ -182,7 +192,9 @@ launcher --game /path/to/damnationx_host \
 ```
 
 The command selects Remastered in the chosen settings file only after both packs
-validate and publish. It preserves every other saved JSON value. Use a current
+validate and publish. It preserves every other saved JSON value. While a sound folder
+is chosen in that file, the command refuses to import (imports go to the sound library):
+choose **Use sound library** in Sounds first. Use a current
 game build with D2R sound import enabled; a missing archive or unsupported game
 executable reports an error instead of marking the sound pack ready.
 

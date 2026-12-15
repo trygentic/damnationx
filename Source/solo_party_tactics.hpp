@@ -25,10 +25,18 @@ constexpr int RetreatLifePercent = 50;
 constexpr int RecoverLifePercent = 30;
 /** ...until it is back to this (a potion picked up, a level change, healing from the hero). */
 constexpr int HealedLifePercent = 60;
-/** One potion at a time: the next only this long after the last. */
-constexpr uint32_t DrinkGapMs = 1500;
-/** How long `party state` keeps saying a companion drank. */
-constexpr uint32_t DrinkShownMs = 1000;
+/** Default game tick rate when none is supplied. */
+constexpr uint32_t DefaultTps = 20;
+/** One potion at a time: the next only this many ticks after the last (1.5 seconds of game time). */
+constexpr uint32_t DrinkGapTicks(uint32_t tps = DefaultTps)
+{
+	return (tps != 0 ? tps : DefaultTps) * 3 / 2;
+}
+/** How many ticks `party state` keeps saying a companion drank (1 second of game time). */
+constexpr uint32_t DrinkShownTicks(uint32_t tps = DefaultTps)
+{
+	return tps != 0 ? tps : DefaultTps;
+}
 
 /** What a companion knows about its own survival this frame. */
 struct Vitals {
@@ -78,13 +86,13 @@ struct ReflexMemory {
 	/** It stepped back and has not attacked since: in reach again, it fights back once before stepping back again. */
 	bool retreated = false;
 
-	constexpr void Drank(uint32_t now)
+	constexpr void Drank(uint32_t tick)
 	{
 		drank = true;
-		drankAt = now;
+		drankAt = tick;
 	}
-	[[nodiscard]] constexpr bool MayDrink(uint32_t now) const { return !drank || now - drankAt >= DrinkGapMs; }
-	[[nodiscard]] constexpr bool ShowsDrink(uint32_t now) const { return drank && now - drankAt < DrinkShownMs; }
+	[[nodiscard]] constexpr bool MayDrink(uint32_t tick, uint32_t tps = DefaultTps) const { return !drank || tick - drankAt >= DrinkGapTicks(tps); }
+	[[nodiscard]] constexpr bool ShowsDrink(uint32_t tick, uint32_t tps = DefaultTps) const { return drank && tick - drankAt < DrinkShownTicks(tps); }
 };
 
 constexpr int LifePercent(const Vitals &v)
@@ -97,12 +105,12 @@ constexpr int LifePercent(const Vitals &v)
  * it with enemies about), stop engaging when badly hurt with nothing to drink, and for a ranged companion step back out
  * of reach. Updates `memory.recovering`; the caller records drinks and retreats.
  */
-constexpr Reflex ChooseReflex(const Vitals &v, ReflexMemory &memory, uint32_t now)
+constexpr Reflex ChooseReflex(const Vitals &v, ReflexMemory &memory, uint32_t tick, uint32_t tps = DefaultTps)
 {
 	const int life = LifePercent(v);
 	if (memory.recovering && life >= HealedLifePercent)
 		memory.recovering = false;
-	const bool mayDrink = memory.MayDrink(now);
+	const bool mayDrink = memory.MayDrink(tick, tps);
 	if (v.healingPotion && mayDrink && (life < DrinkLifePercent || (v.inReach >= 2 && life < SwarmedDrinkLifePercent)))
 		return Reflex::DrinkHealing;
 	if (v.spellCost > 0 && v.mana < v.spellCost && v.manaPotion && mayDrink && v.nearestEnemy <= 10)

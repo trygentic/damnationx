@@ -47,6 +47,8 @@ enum Runtime {
 enum SoundPack {
     #[default]
     Original,
+    /// The imported Diablo II pack (`d2sounds`). It is not a D2R asset, so the D2R master switch leaves it on.
+    D2,
     D2rClassic,
     D2rRemastered,
 }
@@ -55,14 +57,17 @@ impl SoundPack {
     fn label(self) -> &'static str {
         match self {
             Self::Original => "Diablo (original)",
+            Self::D2 => "Diablo II",
             Self::D2rClassic => "D2R Classic",
             Self::D2rRemastered => "D2R Remastered",
         }
     }
 
+    /// The engine's `Audio.Sound Pack` value (`SoundPack` in options.h).
     fn native_value(self) -> u8 {
         match self {
             Self::Original => 0,
+            Self::D2 => 1,
             Self::D2rClassic => 2,
             Self::D2rRemastered => 3,
         }
@@ -105,8 +110,8 @@ struct Settings {
     d2r_install: Option<PathBuf>,
     importer: Option<PathBuf>,
     use_hd: bool,
-    /// Master switch for everything imported from D2R (art, interface, sounds).
-    /// Off restores original visuals and audio without touching the import.
+    /// Master switch for everything imported from D2R (art, interface, D2R sounds).
+    /// Off restores original visuals and D2R audio without touching the import. A Diablo II sound pack is not affected.
     use_d2r: bool,
     use_models: bool,
     use_environment: bool,
@@ -116,6 +121,9 @@ struct Settings {
     rt: bool,
     rt_quality: String,
     sound_pack: SoundPack,
+    /// A folder that already holds imported sound packs (Diablo II or D2R), read in place for the game (`--sound-dir`).
+    /// `None` reads the packs from the sound library instead.
+    sound_dir: Option<PathBuf>,
     legacy_options: String,
     /// Survivors' Rogue and Sorcerer in single player (Ctrl+click gives them orders). Voice brings them too. The
     /// campaign does not use it: its companions are hired at Ogden's tavern.
@@ -149,6 +157,7 @@ impl Default for Settings {
             rt: false,
             rt_quality: "low".into(),
             sound_pack: SoundPack::Original,
+            sound_dir: None,
             companions: false,
             companion_voice: false,
             companion_ai: CompanionAi::Awaken,
@@ -166,7 +175,8 @@ impl Settings {
             data_dir: self.data_dir.clone(),
             hd_dir: self.hd_dir.clone(),
             d2r_dir: self.d2r_dir.clone(),
-            sound_mods: None,
+            // The chosen folder is what the readiness checks read; imports still go to the sound library.
+            sound_mods: self.sound_dir.clone(),
         }
     }
 
@@ -195,6 +205,14 @@ impl Settings {
         }
         if !["low", "medium", "high", "ultra"].contains(&self.rt_quality.as_str()) {
             self.rt_quality = "low".into();
+        }
+        // An empty folder is no folder, not a relative path for the readiness checks to read.
+        if self
+            .sound_dir
+            .as_deref()
+            .is_some_and(|dir| dir.as_os_str().is_empty())
+        {
+            self.sound_dir = None;
         }
         self
     }
@@ -452,6 +470,18 @@ fn write_sound_selection(path: &Path, fallback: &Settings) -> Result<(), String>
     )
 }
 
+/// Why the headless import cannot run: while a sound folder is chosen, imports are off (they go to the sound library,
+/// which the chosen folder replaces for playback). Only the headless command checks this; the Sounds page is already
+/// off, and the automatic update after a forced re-import keeps working with a chosen folder.
+fn chosen_folder_import_refusal(settings: &Settings) -> Option<String> {
+    settings.sound_dir.as_ref().map(|folder| {
+        format!(
+            "A sound folder is chosen ({}). Imports go to the sound library: choose Use sound library in Sounds first.",
+            folder.display()
+        )
+    })
+}
+
 fn sound_import_request(
     settings: &Settings,
     paths: &CachePaths,
@@ -545,21 +575,32 @@ fn launch_plan(
     if !ready.base.ready {
         return Err("Select your Diablo game data before playing".into());
     }
-    // The D2R master switch only changes flags and mod enables, never files.
-    let sound_pack = if settings.use_d2r {
-        settings.sound_pack
-    } else {
-        SoundPack::Original
+    // The D2R master switch only changes flags and mod enables, never files. It covers the D2R packs only: the
+    // Diablo II pack is not a D2R asset and plays whenever it is selected.
+    let sound_pack = match settings.sound_pack {
+        SoundPack::D2 => SoundPack::D2,
+        _ if settings.use_d2r => settings.sound_pack,
+        _ => SoundPack::Original,
     };
     let selected_sound = match sound_pack {
         SoundPack::Original => None,
+        SoundPack::D2 => Some(&ready.d2_sounds),
         SoundPack::D2rClassic => Some(&ready.d2r_sounds_classic),
         SoundPack::D2rRemastered => Some(&ready.d2r_sounds_remastered),
     };
     if selected_sound.is_some_and(|status| !status.ready) {
-        return Err(
-            "Import the selected D2R sound pack in Sounds, or choose Diablo (original)".into(),
-        );
+        // The launcher imports D2R packs only: a Diablo II pack comes from a folder the player already has. While a
+        // folder is chosen, imports are off, so the message names the folder instead.
+        let message = match sound_pack {
+            SoundPack::D2 => {
+                "Choose a folder with the imported Diablo II sounds in Sounds, or choose Diablo (original)"
+            }
+            _ if settings.sound_dir.is_some() => {
+                "Choose a folder with the imported D2R sound pack in Sounds, or choose Diablo (original)"
+            }
+            _ => "Import the selected sound pack in Sounds, or choose Diablo (original)",
+        };
+        return Err(message.into());
     }
     if settings.use_hd && settings.hd_dir.is_some() && !ready.hd.ready {
         return Err(
@@ -656,6 +697,15 @@ fn launch_plan(
     if let Some(dir) = &ready.base.path {
         args.extend([OsString::from("--data-dir"), dir.as_os_str().to_owned()]);
     }
+    // The chosen sound folder is read in place: nothing is copied into the sound library. It is passed when it holds
+    // a pack this launch can play: the Diablo II pack, or a D2R pack while D2R assets are on.
+    if let Some(dir) = settings.sound_dir.as_ref().filter(|_| {
+        ready.d2_sounds.ready
+            || (settings.use_d2r
+                && (ready.d2r_sounds_classic.ready || ready.d2r_sounds_remastered.ready))
+    }) {
+        args.extend([OsString::from("--sound-dir"), dir.as_os_str().to_owned()]);
+    }
     if settings.runtime == Runtime::Classic && settings.use_hd {
         if let Some(dir) = ready.hd.path.as_ref().filter(|_| ready.hd.ready) {
             args.extend([
@@ -684,10 +734,10 @@ fn launch_plan(
         args.extend([OsString::from("--set"), arg.into()]);
     }
     // Native sound selection and actual enabled mods stay in sync, including
-    // explicitly returning to original audio after using either imported pack.
+    // explicitly returning to original audio after using any imported pack.
     for value in [
         format!("Audio.Sound Pack={}", sound_pack.native_value()),
-        "Mods.d2sounds=0".into(),
+        format!("Mods.d2sounds={}", u8::from(sound_pack == SoundPack::D2)),
         format!(
             "Mods.d2r-sounds-classic={}",
             u8::from(sound_pack == SoundPack::D2rClassic)
@@ -842,15 +892,18 @@ impl DesktopLauncher {
         };
         let art = art_imported
             .then(|| {
-                assets::select_importer(self.settings.importer.as_deref(), &assets::detect().importers)
-                    .map(|importer| {
-                        JobRequest::ImportD2r(D2rImportRequest {
-                            game_dir: game.clone(),
-                            cache_dir: cache.clone(),
-                            importer_dir: importer,
-                            log_file: Some(self.paths.config_dir.join("d2r-convert.log")),
-                        })
+                assets::select_importer(
+                    self.settings.importer.as_deref(),
+                    &assets::detect().importers,
+                )
+                .map(|importer| {
+                    JobRequest::ImportD2r(D2rImportRequest {
+                        game_dir: game.clone(),
+                        cache_dir: cache.clone(),
+                        importer_dir: importer,
+                        log_file: Some(self.paths.config_dir.join("d2r-convert.log")),
                     })
+                })
             })
             .flatten();
         if art_imported && art.is_none() {
@@ -877,7 +930,9 @@ impl DesktopLauncher {
             self.settings.use_environment,
             self.settings.sound_pack,
         ));
-        self.log("This version converts D2R art differently; clearing and re-importing it once".into());
+        self.log(
+            "This version converts D2R art differently; clearing and re-importing it once".into(),
+        );
         self.notice = Some((
             false,
             "Updating your D2R import for this version (smaller textures). This runs once.".into(),
@@ -1147,6 +1202,16 @@ impl DesktopLauncher {
             .pick_folder()
         {
             self.settings.hd_dir = Some(folder);
+            self.refresh();
+        }
+    }
+
+    fn choose_sound(&mut self) {
+        if let Some(folder) = rfd::FileDialog::new()
+            .set_title("Select the folder that holds your imported Diablo II or D2R sound packs")
+            .pick_folder()
+        {
+            self.settings.sound_dir = Some(folder);
             self.refresh();
         }
     }
@@ -1542,7 +1607,7 @@ impl DesktopLauncher {
                     egui::RichText::new("Use Diablo II: Resurrected assets").color(IVORY),
                 ),
             )
-            .on_hover_text("Switch between D2R and original art, interface and sounds instantly. Nothing is re-imported.")
+            .on_hover_text("Switch between D2R and original art, interface and D2R sounds instantly. Nothing is re-imported.")
             .on_disabled_hover_text("Import from your D2R installation first.");
             if !imported {
                 ui.label(
@@ -1553,7 +1618,7 @@ impl DesktopLauncher {
             } else if !self.settings.use_d2r {
                 ui.label(
                     egui::RichText::new(
-                        "Original Diablo art, interface and sounds. Your import stays cached.",
+                        "Original Diablo art and interface; D2R sounds are off. Your import stays cached.",
                     )
                     .small()
                     .color(MUTED),
@@ -1640,33 +1705,75 @@ impl DesktopLauncher {
     fn sounds(&mut self, ui: &mut egui::Ui) {
         let idle = self.job.is_none();
         let ready = self.ready.clone().unwrap_or_default();
-        ui.heading("Diablo II: Resurrected sounds");
-        ui.label("Bring the sounds of your own D2R installation into DamnationX.");
+        ui.heading("Diablo II and Resurrected sounds");
+        ui.label(
+            "Bring the sounds of your own D2R installation into DamnationX, or use a folder of sounds you already imported.",
+        );
         if !self.settings.use_d2r {
             ui.label(
                 egui::RichText::new(
-                    "D2R assets are switched off in Library; original Diablo sounds will play.",
+                    "D2R assets are switched off in Library; D2R sounds will not play.",
                 )
                 .color(GOLD),
             );
         }
         ui.add_space(12.0);
+        let sound_folder = self
+            .settings
+            .sound_dir
+            .clone()
+            .unwrap_or_else(|| self.paths.sound_mods.clone());
         let status = AssetStatus {
             ready: ready.d2r_sounds_classic.ready && ready.d2r_sounds_remastered.ready,
-            path: Some(self.paths.sound_mods.clone()),
+            path: Some(sound_folder.clone()),
             detail: "Classic and remastered audio are imported separately from artwork.".into(),
         };
         card(ui, "01", "Import owned D2R sounds", &status, |ui| {
             ui.label("Imports both Classic and Remastered packs. Original Diablo audio remains available.");
+            ui.label("Or use a folder that already holds imported packs (d2sounds, d2r-sounds-classic or d2r-sounds-advanced). It is read in place: nothing is copied.");
             if let Some(path) = &self.settings.d2r_install {
                 path_label(ui, Some(path));
             }
             ui.horizontal_wrapped(|ui| {
+                let label = if self.settings.sound_dir.is_some() {
+                    "Chosen folder"
+                } else {
+                    "Sound library"
+                };
+                ui.label(egui::RichText::new(label).strong().color(IVORY));
+                path_label(ui, Some(sound_folder.as_path()));
+            });
+            // Imports write to the sound library, so they are off while a folder is chosen. The game reads a chosen
+            // folder in its place when D2R sounds are on and it holds a ready pack (see `--sound-dir` in the launch args).
+            let importable = idle && self.settings.sound_dir.is_none();
+            if self.settings.sound_dir.is_some() {
+                ui.weak(
+                    "Import is off while a folder is chosen. Click \"Use sound library\" to import.",
+                );
+            }
+            ui.horizontal_wrapped(|ui| {
                 if ui
-                    .add_enabled(idle, egui::Button::new("Import D2R sounds…"))
+                    .add_enabled(importable, egui::Button::new("Import D2R sounds…"))
+                    .on_disabled_hover_text(
+                        "Imports go to the sound library. Click \"Use sound library\" first.",
+                    )
                     .clicked()
                 {
                     self.import_d2r_sounds();
+                }
+                if ui
+                    .add_enabled(idle, egui::Button::new("Use folder…"))
+                    .clicked()
+                {
+                    self.choose_sound();
+                }
+                if self.settings.sound_dir.is_some()
+                    && ui
+                        .add_enabled(idle, egui::Button::new("Use sound library"))
+                        .clicked()
+                {
+                    self.settings.sound_dir = None;
+                    self.refresh();
                 }
                 if ui
                     .add_enabled(idle, egui::Button::new("Choose D2R installation…"))
@@ -1687,6 +1794,7 @@ impl DesktopLauncher {
                 }
             });
             for (label, state) in [
+                ("Diablo II", &ready.d2_sounds),
                 ("D2R Classic", &ready.d2r_sounds_classic),
                 ("D2R Remastered", &ready.d2r_sounds_remastered),
             ] {
@@ -1725,6 +1833,7 @@ impl DesktopLauncher {
                             .show_ui(ui, |ui| {
                                 for (pack, available) in [
                                     (SoundPack::Original, true),
+                                    (SoundPack::D2, ready.d2_sounds.ready),
                                     (SoundPack::D2rClassic, ready.d2r_sounds_classic.ready),
                                     (SoundPack::D2rRemastered, ready.d2r_sounds_remastered.ready),
                                 ] {
@@ -1752,7 +1861,7 @@ impl DesktopLauncher {
                 });
                 ui.add_space(8.0);
                 ui.label(
-                    "Use original Diablo, D2R Classic, or D2R Remastered sounds when you play.",
+                    "Use original Diablo, Diablo II, D2R Classic, or D2R Remastered sounds when you play.",
                 );
             });
         ui.add_space(14.0);
@@ -2336,9 +2445,14 @@ pub fn run() -> eframe::Result {
         settings.importer = None;
     }
     if let Some(source) = args.import_d2r_sounds {
-        let result = sound_import_request(&settings, &paths, source)
-            .and_then(import_sounds_without_window)
-            .and_then(|()| write_sound_selection(&settings_path, &settings));
+        // The import writes the sound library and then selects Remastered, which a chosen folder would hide. Refuse
+        // up front, as the Sounds page does, instead of leaving a selection the game cannot play.
+        let result = match chosen_folder_import_refusal(&settings) {
+            Some(error) => Err(error),
+            None => sound_import_request(&settings, &paths, source)
+                .and_then(import_sounds_without_window)
+                .and_then(|()| write_sound_selection(&settings_path, &settings)),
+        };
         match result {
             Ok(()) => {
                 println!("D2R Remastered selected. Other settings and saves preserved.");
@@ -2462,6 +2576,7 @@ mod tests {
             d2r_environment: status.clone(),
             d2r_ui: status.clone(),
             d2r_portal: status.clone(),
+            d2_sounds: status.clone(),
             d2r_sounds_classic: status.clone(),
             d2r_sounds_remastered: status,
         }
@@ -2500,6 +2615,118 @@ mod tests {
         assert_eq!(plan.game, game.canonicalize().unwrap());
     }
 
+    /// A chosen sound folder reaches the game as `--sound-dir` after `--` only when it holds a pack this launch can
+    /// play: a D2R pack while D2R sounds are on, or the Diablo II pack. Without one nothing is passed, and the sound
+    /// library is checked as before.
+    #[test]
+    fn chosen_sound_folder_is_passed_in_place_only_when_it_holds_a_pack() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("game executable");
+        std::fs::write(&game, b"fixture").unwrap();
+        let folder = temp.path().join("my sounds");
+        let base = Settings {
+            game: game.clone(),
+            data_dir: Some(temp.path().into()),
+            ..Default::default()
+        };
+        let launch_args = |settings: &Settings, readiness: &AssetReadiness| -> Vec<String> {
+            launch_plan(settings, &Launcher::defaults(), readiness)
+                .unwrap()
+                .args
+                .iter()
+                .map(|s| s.to_str().unwrap().to_owned())
+                .collect()
+        };
+
+        // No chosen folder: the readiness checks read the sound library and nothing is passed.
+        assert_eq!(base.paths().sound_mods, None);
+        assert!(!launch_args(&base, &ready(&base, temp.path()))
+            .iter()
+            .any(|a| a == "--sound-dir"));
+
+        // A chosen folder with a ready pack is checked in place and passed after the game separator.
+        let chosen = Settings {
+            sound_dir: Some(folder.clone()),
+            ..base.clone()
+        };
+        assert_eq!(chosen.paths().sound_mods, Some(folder.clone()));
+        let args = launch_args(&chosen, &ready(&chosen, temp.path()));
+        let split = args.iter().position(|a| a == "--").unwrap();
+        let at = args.iter().position(|a| a == "--sound-dir").unwrap();
+        assert!(at > split);
+        assert_eq!(args[at + 1], folder.to_str().unwrap());
+
+        // D2R master switch off and only D2R packs in the folder: nothing is passed.
+        let off = Settings {
+            use_d2r: false,
+            ..chosen.clone()
+        };
+        let mut d2r_only = ready(&off, temp.path());
+        d2r_only.d2_sounds.ready = false;
+        assert!(!launch_args(&off, &d2r_only)
+            .iter()
+            .any(|a| a == "--sound-dir"));
+        // No ready pack in the folder: nothing is passed.
+        let mut unready = ready(&chosen, temp.path());
+        unready.d2_sounds.ready = false;
+        unready.d2r_sounds_classic.ready = false;
+        unready.d2r_sounds_remastered.ready = false;
+        assert!(!launch_args(&chosen, &unready)
+            .iter()
+            .any(|a| a == "--sound-dir"));
+    }
+
+    /// An empty chosen folder in a settings file is no folder: it is dropped on load, so the
+    /// readiness checks never read a relative path (the working directory) for it.
+    #[test]
+    fn empty_chosen_sound_folder_is_dropped_on_load() {
+        let settings = Settings {
+            sound_dir: Some(PathBuf::new()),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(settings.sound_dir, None);
+        assert_eq!(settings.paths().sound_mods, None);
+    }
+
+    /// The headless import is refused while a sound folder is chosen, and runs as before without one.
+    #[test]
+    fn headless_import_is_refused_only_while_a_sound_folder_is_chosen() {
+        assert_eq!(chosen_folder_import_refusal(&Settings::default()), None);
+        let chosen = Settings {
+            sound_dir: Some(PathBuf::from("my sounds")),
+            ..Default::default()
+        };
+        let error =
+            chosen_folder_import_refusal(&chosen).expect("a chosen folder refuses the import");
+        assert!(error.contains("Use sound library"), "{error}");
+    }
+
+    /// A missing D2R pack points at the chosen folder while one is set (imports are off then), and at the import
+    /// as before when the sound library is used.
+    #[test]
+    fn missing_d2r_pack_names_the_chosen_folder_when_one_is_set() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("game executable");
+        std::fs::write(&game, b"fixture").unwrap();
+        let mut settings = Settings {
+            game: game.clone(),
+            data_dir: Some(temp.path().into()),
+            sound_pack: SoundPack::D2rClassic,
+            sound_dir: Some(temp.path().join("my sounds")),
+            ..Default::default()
+        };
+        let mut status = ready(&settings, temp.path());
+        status.d2r_sounds_classic.ready = false;
+        let error = launch_plan(&settings, &Launcher::defaults(), &status).unwrap_err();
+        assert!(
+            error.contains("Choose a folder with the imported D2R sound pack"),
+            "{error}"
+        );
+        settings.sound_dir = None;
+        let error = launch_plan(&settings, &Launcher::defaults(), &status).unwrap_err();
+        assert!(error.contains("Import the selected sound pack"), "{error}");
+    }
 
     /// The first launch of a build with a newer FORCED_REIMPORT clears and rebuilds
     /// an existing import once, and does nothing for players without one.
@@ -2527,7 +2754,13 @@ mod tests {
             ..Default::default()
         };
         let launcher = |settings: &Settings| {
-            DesktopLauncher::new(settings.clone(), paths.clone(), root.join("settings.json"), None, None)
+            DesktopLauncher::new(
+                settings.clone(),
+                paths.clone(),
+                root.join("settings.json"),
+                None,
+                None,
+            )
         };
 
         // Nothing imported yet: the first import is already current.
@@ -2539,19 +2772,44 @@ mod tests {
         std::fs::create_dir_all(paths.d2r_cache.join("glb")).unwrap();
         let old = launcher(&settings);
         assert_eq!(old.settings.reimport_generation, FORCED_REIMPORT);
-        assert!(matches!(old.queued_jobs.front(), Some(JobRequest::ClearD2r { .. })));
+        assert!(matches!(
+            old.queued_jobs.front(),
+            Some(JobRequest::ClearD2r { .. })
+        ));
         assert!(matches!(
             old.queued_jobs.get(1),
             Some(JobRequest::ImportD2r(request)) if request.game_dir == install
         ));
-        assert_eq!(old.forced_restore, Some((true, true, false, SoundPack::Original)));
+        assert_eq!(
+            old.forced_restore,
+            Some((true, true, false, SoundPack::Original))
+        );
 
         // Once refreshed, later launches leave it alone.
-        let current = launcher(&Settings { reimport_generation: FORCED_REIMPORT, ..settings.clone() });
+        let current = launcher(&Settings {
+            reimport_generation: FORCED_REIMPORT,
+            ..settings.clone()
+        });
         assert!(current.queued_jobs.is_empty() && current.forced_restore.is_none());
 
+        // A chosen sound folder does not hold the update back. The clear and the sound imports only ever use the sound
+        // library, so the chosen folder is never cleared or written to by the update.
+        std::fs::create_dir_all(paths.sound_mods.join("d2r-sounds-classic")).unwrap();
+        let chosen = launcher(&Settings {
+            sound_dir: Some(root.join("my sounds")),
+            ..settings.clone()
+        });
+        assert_eq!(chosen.settings.reimport_generation, FORCED_REIMPORT);
+        assert!(matches!(
+            chosen.queued_jobs.front(),
+            Some(JobRequest::ClearD2r { sound_mods, .. }) if *sound_mods == paths.sound_mods
+        ));
+
         // Without the install the import is kept and the update waits.
-        let missing = launcher(&Settings { d2r_install: None, ..settings });
+        let missing = launcher(&Settings {
+            d2r_install: None,
+            ..settings
+        });
         assert_eq!(missing.settings.reimport_generation, 0);
         assert!(missing.queued_jobs.is_empty());
     }
@@ -2790,6 +3048,31 @@ mod tests {
         assert!(error.is_some());
     }
 
+    /// The chosen sound folder is saved with the other launcher choices and comes back on the next launch. A settings
+    /// file written before the option existed still loads, with no folder chosen.
+    #[test]
+    fn chosen_sound_folder_is_saved_with_the_launcher_choices() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("settings.json");
+        let folder = temp.path().join("my sounds");
+        let settings = Settings {
+            sound_dir: Some(folder.clone()),
+            sound_pack: SoundPack::D2,
+            ..Default::default()
+        };
+        write_settings(&path, &serde_json::to_string_pretty(&settings).unwrap()).unwrap();
+        let (back, error) = load_settings(&path, None);
+        assert!(error.is_none());
+        assert_eq!(back.sound_dir, Some(folder));
+        assert_eq!(back.sound_pack, SoundPack::D2);
+        assert_eq!(back.paths().sound_mods, back.sound_dir);
+
+        write_settings(&path, r#"{"use_models": false}"#).unwrap();
+        let (older, error) = load_settings(&path, None);
+        assert!(error.is_none());
+        assert_eq!(older.sound_dir, None);
+    }
+
     #[test]
     fn the_old_3d_default_moves_to_hd_2d_once() {
         let temp = tempfile::tempdir().unwrap();
@@ -2966,6 +3249,7 @@ mod tests {
             settings.runtime = runtime;
             for pack in [
                 SoundPack::Original,
+                SoundPack::D2,
                 SoundPack::D2rClassic,
                 SoundPack::D2rRemastered,
             ] {
@@ -2989,7 +3273,9 @@ mod tests {
                     )
                     .as_str()
                 ));
-                assert!(args.contains(&"Mods.d2sounds=0"));
+                assert!(args.contains(
+                    &format!("Mods.d2sounds={}", u8::from(pack == SoundPack::D2)).as_str()
+                ));
                 assert!(
                     !args.contains(&"--save-dir"),
                     "audio selection must preserve the save location"
@@ -3002,6 +3288,111 @@ mod tests {
             .contains("Import the selected"));
         settings.sound_pack = SoundPack::Original;
         assert!(launch_plan(&settings, &Launcher::defaults(), &status).is_ok());
+    }
+
+    /// The Diablo II pack is chosen like the D2R packs and is read from a chosen folder in place. The D2R master
+    /// switch does not turn it off, while it still turns the D2R packs off: with it off they play original audio.
+    #[test]
+    fn diablo_two_pack_plays_from_a_chosen_folder_with_the_d2r_switch_off() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("game executable");
+        std::fs::write(&game, b"fixture").unwrap();
+        let folder = temp.path().join("my sounds");
+        let mut settings = Settings {
+            game: game.clone(),
+            data_dir: Some(temp.path().into()),
+            sound_dir: Some(folder.clone()),
+            sound_pack: SoundPack::D2,
+            use_d2r: false,
+            ..Default::default()
+        };
+        // The folder holds only the Diablo II pack.
+        let mut status = ready(&settings, temp.path());
+        status.d2r_sounds_classic.ready = false;
+        status.d2r_sounds_remastered.ready = false;
+        let plan = launch_plan(&settings, &Launcher::defaults(), &status).unwrap();
+        let args: Vec<_> = plan.args.iter().map(|s| s.to_str().unwrap()).collect();
+        let split = args.iter().position(|a| *a == "--").unwrap();
+        let at = args.iter().position(|a| *a == "--sound-dir").unwrap();
+        assert!(at > split);
+        assert_eq!(args[at + 1], folder.to_str().unwrap());
+        assert!(args.contains(&"Audio.Sound Pack=1"));
+        assert!(args.contains(&"Mods.d2sounds=1"));
+        assert!(args.contains(&"Mods.d2r-sounds-classic=0"));
+        assert!(args.contains(&"Mods.d2r-sounds-advanced=0"));
+
+        // The pack is missing from the folder: the launch asks for a folder instead of starting without it.
+        status.d2_sounds.ready = false;
+        assert!(launch_plan(&settings, &Launcher::defaults(), &status)
+            .unwrap_err()
+            .contains("imported Diablo II sounds"));
+
+        // A D2R pack selected with the switch off plays original audio.
+        status.d2_sounds.ready = true;
+        settings.sound_pack = SoundPack::D2rClassic;
+        let plan = launch_plan(&settings, &Launcher::defaults(), &status).unwrap();
+        let args: Vec<_> = plan.args.iter().map(|s| s.to_str().unwrap()).collect();
+        assert!(args.contains(&"Audio.Sound Pack=0"));
+        assert!(args.contains(&"Mods.d2sounds=0"));
+        assert!(args.contains(&"Mods.d2r-sounds-classic=0"));
+    }
+
+    /// HD art and D2R models, world and interface still reach the host as the player chose them. The chosen sound
+    /// folder is passed after the separator only, and never changes these host flags.
+    #[test]
+    fn hd_and_d2r_selections_still_reach_the_host() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("game executable");
+        std::fs::write(&game, b"fixture").unwrap();
+        let root = temp.path().to_str().unwrap().to_owned();
+        let settings = Settings {
+            game: game.clone(),
+            data_dir: Some(temp.path().into()),
+            hd_dir: Some(temp.path().into()),
+            d2r_dir: Some(temp.path().into()),
+            sound_dir: Some(temp.path().join("my sounds")),
+            ..Default::default()
+        };
+        let host_flags = |settings: &Settings| -> Vec<String> {
+            let plan = launch_plan(
+                settings,
+                &Launcher::defaults(),
+                &ready(settings, temp.path()),
+            )
+            .unwrap();
+            let args: Vec<String> = plan
+                .args
+                .iter()
+                .map(|s| s.to_str().unwrap().to_owned())
+                .collect();
+            let split = args.iter().position(|a| a == "--").unwrap();
+            args[..split].to_vec()
+        };
+        let has = |flags: &[String], flag: &str, value: &str| {
+            flags.windows(2).any(|w| w[0] == flag && w[1] == value)
+        };
+
+        let flags = host_flags(&settings);
+        assert!(has(&flags, "--hd", "on"));
+        assert!(has(&flags, "--hd-dir", &root));
+        assert!(has(&flags, "--d2r-models", "on"));
+        assert!(has(&flags, "--d2r-env", "on"));
+        assert!(has(&flags, "--d2r-dir", &root));
+        assert!(!flags.iter().any(|a| a == "--sound-dir"));
+
+        let without_models = host_flags(&Settings {
+            use_models: false,
+            ..settings.clone()
+        });
+        assert!(has(&without_models, "--d2r-models", "off"));
+        assert!(has(&without_models, "--d2r-env", "on"));
+
+        let without_hd = host_flags(&Settings {
+            use_hd: false,
+            ..settings.clone()
+        });
+        assert!(has(&without_hd, "--hd", "off"));
+        assert!(!without_hd.iter().any(|a| a == "--hd-dir"));
     }
 
     #[test]

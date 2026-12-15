@@ -311,13 +311,24 @@ struct HostFrame {
 	uint32_t soundCount;
 };
 
-/**
- * Starts the game without creating a window or a renderer. Loads the MPQs, options and saves as the normal
- * executable does. Returns false when the game data is missing or apiVersion does not match.
- */
 /** NativeActivity host JVM, supplied before HostInit. Zero clears it; no SDLActivity is required. */
 void HostSetAndroidJavaVm(uintptr_t javaVm);
+/**
+ * Starts the game without creating a window or a renderer. Loads the MPQs, options and saves as the normal
+ * executable does. Returns false when the game data is missing, apiVersion does not match or the game stops before
+ * its first frame; HostInitError says why.
+ */
 bool HostInit(const HostInitParams &params);
+/**
+ * Why the last HostInit returned false: the game's first fatal error before its first frame as "title: text" (e.g.
+ * "Data File Error: Unable to open main data archive ...", in the game's language), how the game stopped otherwise,
+ * or the contract's own reason. "" after a HostInit that succeeded. Valid until the next HostInit. May name files
+ * and folders on the player's machine. A new function in contract 7 (no layout changed); hosts that never call it
+ * are unaffected.
+ */
+const char *HostInitError();
+/** A native error message box (SDL, no window needed), for a host that cannot start the game. Blocks until closed. */
+void HostShowError(const std::string &title, const std::string &text);
 
 /**
  * Imports owned Diablo II: Resurrected sounds without starting the game, SDL or a GPU.

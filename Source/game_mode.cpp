@@ -15,6 +15,7 @@ const auto OptionChangeHandlerShareware = (GetOptions().GameMode.shareware.SetVa
 
 GameData sgGameInitInfo;
 bool gbRunGame;
+uint32_t GameLogicTicks;
 bool gbIsMultiplayer;
 bool gbIsSpawn;
 bool gbIsHellfire;

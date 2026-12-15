@@ -41,6 +41,8 @@ extern DVL_API_FOR_TEST GameData sgGameInitInfo;
 
 /* Are we in-game? If false, we're in the main menu. */
 extern DVL_API_FOR_TEST bool gbRunGame;
+/** Game logic ticks run since this game started (RunGameLoop): the simulation's own clock, which bridges report as `tick`. */
+extern DVL_API_FOR_TEST uint32_t GameLogicTicks;
 /** Indicate if we are in a multiplayer game */
 extern DVL_API_FOR_TEST bool gbIsMultiplayer;
 /** Indicate if we only have access to demo data */

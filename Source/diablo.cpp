@@ -1135,6 +1135,7 @@ void RunGameLoop(interface_mode uMsg)
 	StartGame(uMsg);
 	assert(HeadlessMode || ghMainWnd || host::IsActive());
 	EventHandler previousHandler = SetEventHandler(GameEventHandler);
+	GameLogicTicks = 0;
 	run_delta_info();
 	gbRunGame = true;
 	TransitionTo(ApplicationState::Running);
@@ -1316,6 +1317,7 @@ extern "C" void SdlLogToFile(void *userdata, int /*category*/, SDL_LogPriority p
 	PrintHelpOption("--version", _(/* TRANSLATORS: Commandline Option */ "Print the version and exit"));
 	PrintHelpOption("--check-lobby", "Check lobby access with a read-only request and exit");
 	PrintHelpOption("--data-dir", _(/* TRANSLATORS: Commandline Option */ "Specify the folder of diabdat.mpq"));
+	PrintHelpOption("--sound-dir", "Specify a folder of imported D2 or D2R sound packs to use instead of the mods folder");
 	PrintHelpOption("--save-dir", _(/* TRANSLATORS: Commandline Option */ "Specify the folder of save files"));
 	PrintHelpOption("--config-dir", _(/* TRANSLATORS: Commandline Option */ "Specify the location of diablo.ini"));
 	PrintHelpOption("--set", _(/* TRANSLATORS: Commandline Option */ "Set a diablo.ini value, e.g. \"Graphics.Zoom Level=2\""));
@@ -1416,6 +1418,12 @@ void DiabloParseFlags(int argc, char **argv)
 				diablo_quit(64);
 			}
 			paths::SetBasePath(argv[++i]);
+		} else if (arg == "--sound-dir") {
+			if (i + 1 == argc) {
+				PrintFlagRequiresArgument("--sound-dir");
+				diablo_quit(64);
+			}
+			SetSoundPackDirectory(argv[++i]);
 		} else if (arg == "--save-dir") {
 			if (i + 1 == argc) {
 				PrintFlagRequiresArgument("--save-dir");
@@ -1922,6 +1930,7 @@ void GameLogic()
 	if (!ProcessInput()) {
 		return;
 	}
+	++GameLogicTicks;
 	if (IsSurvivorsCampShop()) {
 		if (!IsVisualStoreOpen && MyPlayer != nullptr) {
 			if (!pfile_survivors_inventory_available() || !pfile_save_survivors_inventory()) {
@@ -3304,7 +3313,7 @@ namespace {
 // The launcher passes these; a game started without them (by hand) reuses the last ones.
 bool IsLaunchOption(std::string_view arg, bool &takesValue)
 {
-	takesValue = arg == "--data-dir" || arg == "--hd-dir" || arg == "--set";
+	takesValue = arg == "--data-dir" || arg == "--hd-dir" || arg == "--set" || arg == "--sound-dir";
 	return takesValue || arg == "--diablo" || arg == "--hd";
 }
 

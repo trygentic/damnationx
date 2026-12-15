@@ -884,6 +884,10 @@ void UiAddBackground(std::vector<std::unique_ptr<UiItemBase>> *vecDialog)
 
 void UiAddLogo(std::vector<std::unique_ptr<UiItemBase>> *vecDialog, int y)
 {
+	// The logo comes from the player's game data, and LoadUiGFX logs when it is missing. Without this check a menu
+	// built then drew a null sprite list (Sentry DAMNATIONX-B and -C, at every start on one Mac).
+	if (!ArtLogo)
+		return;
 	vecDialog->push_back(std::make_unique<UiImageAnimatedClx>(
 	    *ArtLogo, MakeSdlRect(0, y, 0, 0), UiFlags::AlignCenter));
 }
@@ -899,7 +903,8 @@ void UiFadeIn()
 }
 
 namespace {
-ClxSpriteList GetListSelectorSprites(int itemHeight)
+// Empty when ui_art\focus*.pcx failed to load (logged then): the selector is decoration, so menus draw without it.
+const OptionalOwnedClxSpriteList &GetListSelectorSprites(int itemHeight)
 {
 	int size;
 	if (itemHeight >= 42) {
@@ -909,13 +914,16 @@ ClxSpriteList GetListSelectorSprites(int itemHeight)
 	} else {
 		size = FOCUS_SMALL;
 	}
-	return *ArtFocus[size];
+	return ArtFocus[size];
 }
 } // namespace
 
 void DrawSelector(const SDL_Rect &rect)
 {
-	const ClxSpriteList sprites = GetListSelectorSprites(rect.h);
+	const OptionalOwnedClxSpriteList &art = GetListSelectorSprites(rect.h);
+	if (!art)
+		return;
+	const ClxSpriteList sprites = *art;
 	const ClxSprite sprite = sprites[GetAnimationFrame(sprites.numSprites())];
 
 	// TODO FOCUS_MED appears higher than the box
@@ -1027,8 +1035,9 @@ void Render(const UiList &uiList)
 		if (i == SelectedItem)
 			DrawSelector(rect);
 
+		const OptionalOwnedClxSpriteList &selector = GetListSelectorSprites(rect.h);
 		const Rectangle rectangle = MakeRectangle(rect).inset(
-		    Displacement(GetListSelectorSprites(rect.h)[0].width(), 0));
+		    Displacement(selector ? (*selector)[0].width() : 0, 0));
 
 		const UiFlags uiFlags = uiList.GetFlags() | item.uiFlags;
 		const GameFontTables fontSize = GetFontSizeFromUiFlags(uiFlags);

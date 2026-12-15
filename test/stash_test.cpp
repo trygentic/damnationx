@@ -16,6 +16,10 @@
 
 #include "ui_test.hpp"
 
+#include <algorithm>
+
+#include "cursor.h"
+#include "dvlnet/async_runtime.h"
 #include "inv.h"
 #include "items.h"
 #include "player.h"
@@ -692,6 +696,140 @@ TEST_F(StashTest, GoldStorageIndependentOfItems)
 
 	EXPECT_EQ(Stash.gold, 5000) << "Gold should be tracked separately";
 	EXPECT_EQ(Stash.stashList.size(), 1u) << "Only the non-gold item should be in stashList";
+}
+
+// ---------------------------------------------------------------------------
+// Multiplayer: the host's copy of a joined player follows that player's stash
+// ---------------------------------------------------------------------------
+
+class RemoteStashTest : public StashTest {
+protected:
+	void SetUp() override
+	{
+		StashTest::SetUp();
+		Players.resize(2);
+		MyPlayer = &Players[0];
+		Player &remote = Players[1];
+		remote = {};
+		CreatePlayer(remote, HeroClass::Warrior);
+		InitCursor(); // CreatePlayer frees the sprites that item sizes come from
+		for (Item &item : remote.InvList)
+			item.clear();
+		for (Item &item : remote.InvBody)
+			item.clear();
+		std::fill(std::begin(remote.InvGrid), std::end(remote.InvGrid), 0);
+		remote._pNumInv = 0;
+		remote._pGold = 0;
+		remote.HoldItem.clear();
+	}
+
+	void TearDown() override
+	{
+		Players.resize(1);
+		MyPlayer = &Players[0];
+		StashTest::TearDown();
+	}
+
+	static void FillInventory(Player &player)
+	{
+		while (AutoPlaceItemInInventory(player, MakeSmallItem())) { }
+	}
+};
+
+TEST_F(RemoteStashTest, StashedItemLeavesTheHand)
+{
+	Player &remote = Players[1];
+	Item sword = MakeSword();
+	sword._iSeed = 7;
+	remote.HoldItem = sword;
+
+	Item other = MakeSword();
+	other._iSeed = 8;
+	ApplyAsyncStash(remote, other, {});
+	EXPECT_FALSE(remote.HoldItem.isEmpty()) << "Only the named item may leave the hand";
+
+	ApplyAsyncStash(remote, sword, {});
+	EXPECT_TRUE(remote.HoldItem.isEmpty()) << "An item left in the hand comes back as a second copy";
+}
+
+TEST_F(RemoteStashTest, StashedGoldGoesByAmount)
+{
+	// The joined player split this stack off, so its seed is one the host never saw.
+	Player &remote = Players[1];
+	MakeGoldStack(remote.HoldItem, 40);
+	Item stashed;
+	MakeGoldStack(stashed, 40);
+	stashed._iSeed = remote.HoldItem._iSeed + 1;
+
+	ApplyAsyncStash(remote, stashed, {});
+	EXPECT_TRUE(remote.HoldItem.isEmpty());
+}
+
+TEST_F(RemoteStashTest, SwapLeavesTheStashItemInTheHand)
+{
+	Player &remote = Players[1];
+	Item in = MakeSword();
+	in._iSeed = 7;
+	Item out = MakeSword();
+	out._iSeed = 8;
+	remote.HoldItem = in;
+
+	ApplyAsyncStash(remote, in, out);
+	EXPECT_EQ(remote.HoldItem._iSeed, 8u);
+	EXPECT_EQ(remote._pNumInv, 0);
+}
+
+TEST_F(RemoteStashTest, TakenItemIsNeverLost)
+{
+	Player &remote = Players[1];
+	remote.HoldItem = MakeSword();
+	Item potion = MakeSmallItem();
+	potion._iSeed = 9;
+
+	ApplyAsyncStash(remote, {}, potion);
+	ASSERT_EQ(remote._pNumInv, 1) << "A full hand sends it to the bag";
+	EXPECT_EQ(remote.InvList[0]._iSeed, 9u);
+}
+
+TEST_F(RemoteStashTest, WithdrawnGoldIsAllKept)
+{
+	Player &remote = Players[1];
+	ApplyAsyncStash(remote, {}, {}, 2 * MaxGold + 5);
+	EXPECT_EQ(CalculateGold(remote), 2 * MaxGold + 5);
+	EXPECT_EQ(remote._pGold, 2 * MaxGold + 5);
+
+	// The bag filled up after the joined player asked for the gold.
+	Player &full = Players[0];
+	StripPlayer();
+	FillInventory(full);
+	ApplyAsyncStash(full, {}, {}, 30);
+	EXPECT_EQ(full.HoldItem._itype, ItemType::Gold);
+	EXPECT_EQ(full.HoldItem._ivalue, 30);
+}
+
+TEST_F(RemoteStashTest, SplittingAndMergingGoldKeepsTheTotal)
+{
+	Player &remote = Players[1];
+	ASSERT_EQ(AddGoldToInventory(remote, 100), 0);
+	Item &stack = remote.InvList[0];
+
+	ApplyAsyncGoldStack(remote, stack, 60);
+	EXPECT_EQ(stack._ivalue, 60);
+	EXPECT_EQ(remote.HoldItem._ivalue, 40);
+
+	ApplyAsyncGoldStack(remote, stack, 50);
+	EXPECT_EQ(stack._ivalue, 60) << "The hand is full, so nothing more can be split off";
+
+	ApplyAsyncGoldStack(remote, stack, 101);
+	EXPECT_EQ(stack._ivalue, 60) << "The stack can only grow by what the hand holds";
+
+	ApplyAsyncGoldStack(remote, stack, 90);
+	EXPECT_EQ(stack._ivalue, 90);
+	EXPECT_EQ(remote.HoldItem._ivalue, 10);
+
+	ApplyAsyncGoldStack(remote, stack, 100);
+	EXPECT_EQ(stack._ivalue, 100);
+	EXPECT_TRUE(remote.HoldItem.isEmpty());
 }
 
 } // namespace

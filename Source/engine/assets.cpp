@@ -43,6 +43,7 @@ namespace devilution {
 
 std::vector<std::string> OverridePaths;
 std::string HdAssetDirectory;
+std::string SoundPackDirectory;
 std::atomic<bool> UseDiablo2HeroVoices = false;
 std::map<int, MpqArchiveT, std::greater<>> MpqArchives;
 bool HasHellfireMpq;
@@ -161,6 +162,23 @@ const std::string &GetHdAssetDirectory()
 	return HdAssetDirectory;
 }
 
+void SetSoundPackDirectory(std::string_view directory)
+{
+	SoundPackDirectory = directory;
+	if (!SoundPackDirectory.empty() && SoundPackDirectory.back() != '/' && SoundPackDirectory.back() != '\\')
+		SoundPackDirectory += DIRECTORY_SEPARATOR_STR;
+}
+
+const std::string &GetSoundPackDirectory()
+{
+	return SoundPackDirectory;
+}
+
+bool IsSoundPackModName(std::string_view name)
+{
+	return name == Diablo2SoundsModName || name == Diablo2ResurrectedClassicSoundsModName || name == Diablo2ResurrectedAdvancedSoundsModName;
+}
+
 void SetDiablo2HeroVoices(bool enabled)
 {
 	UseDiablo2HeroVoices = enabled;
@@ -179,7 +197,7 @@ bool IsDiablo2HeroVoiceOverride(std::string_view overridePath, std::string_view 
 		mod.remove_suffix(1);
 	if (const size_t slash = mod.find_last_of("/\\"); slash != std::string_view::npos)
 		mod.remove_prefix(slash + 1);
-	if (mod != Diablo2SoundsModName && mod != Diablo2ResurrectedClassicSoundsModName && mod != Diablo2ResurrectedAdvancedSoundsModName)
+	if (!IsSoundPackModName(mod))
 		return false;
 	std::string path = AsciiStrToLower(relativePath);
 	std::replace(path.begin(), path.end(), '/', '\\');
@@ -764,9 +782,12 @@ void ReadLoadedModManifest(ModIdentifier &mod, int priority)
 
 // Reads the `requires` list from a packed mod's manifest without registering the archive, so
 // it can inform load ordering before the real load pass assigns priorities. Returns empty if
-// the mod has no packed archive, no manifest, or an unreadable one.
+// the mod has no packed archive, no manifest, or an unreadable one, and for a sound pack while
+// a chosen sound folder replaces it (its managed archive is not read at all then).
 std::vector<std::string> ReadPackedModRequiredMods(std::span<const std::string> paths, std::string_view modname)
 {
+	if (!SoundPackDirectory.empty() && IsSoundPackModName(modname))
+		return {};
 	std::expected<ModManifest, int32_t> manifest = ReadPackedModManifest(paths, modname);
 	if (!manifest.has_value())
 		return {};
@@ -781,9 +802,18 @@ ModManifest ReadModManifestByName(std::string_view name)
 	const std::vector<std::string> searchPaths = GetMPQSearchPaths();
 	constexpr std::string_view ManifestName = "manifest.ini";
 
-	// Loose mod directory (also how UNPACKED_MPQS builds ship their mods).
-	for (const std::string &path : searchPaths) {
-		const std::string manifestPath = StrCat(path, "mods" DIRECTORY_SEPARATOR_STR, name, DIRECTORY_SEPARATOR_STR, ManifestName);
+	// Loose mod directories (also how UNPACKED_MPQS builds ship their mods). A chosen sound folder is the only place
+	// a sound pack is read from while there is one.
+	const bool chosenSoundPack = !SoundPackDirectory.empty() && IsSoundPackModName(name);
+	std::vector<std::string> modDirectories;
+	if (chosenSoundPack) {
+		modDirectories.push_back(StrCat(SoundPackDirectory, name, DIRECTORY_SEPARATOR_STR));
+	} else {
+		for (const std::string &path : searchPaths)
+			modDirectories.push_back(StrCat(path, "mods" DIRECTORY_SEPARATOR_STR, name, DIRECTORY_SEPARATOR_STR));
+	}
+	for (const std::string &modDirectory : modDirectories) {
+		const std::string manifestPath = StrCat(modDirectory, ManifestName);
 		FILE *file = OpenFile(manifestPath.c_str(), "rb");
 		if (file == nullptr)
 			continue;
@@ -800,10 +830,12 @@ ModManifest ReadModManifestByName(std::string_view name)
 	}
 
 #ifndef UNPACKED_MPQS
-	// Packed mod archive.
-	std::expected<ModManifest, int32_t> manifest = ReadPackedModManifest(searchPaths, name);
-	if (manifest.has_value())
-		return std::move(*manifest);
+	// Packed mod archive (a chosen sound folder replaces it for the sound packs).
+	if (!chosenSoundPack) {
+		std::expected<ModManifest, int32_t> manifest = ReadPackedModManifest(searchPaths, name);
+		if (manifest.has_value())
+			return std::move(*manifest);
+	}
 #endif
 
 	return {};
@@ -836,13 +868,19 @@ void LoadModArchives(std::span<const std::string_view> modnames)
 	std::string targetPath;
 	for (size_t i = 0; i < activeMods.size(); ++i) {
 		const std::string_view modname = activeMods[i];
-		targetPath = StrCat(paths::PrefPath(), "mods" DIRECTORY_SEPARATOR_STR, modname, DIRECTORY_SEPARATOR_STR);
+		// A chosen sound folder replaces the managed and the game's own mods folders for the sound packs.
+		const bool chosenSoundPack = !SoundPackDirectory.empty() && IsSoundPackModName(modname);
+		targetPath = chosenSoundPack
+		    ? StrCat(SoundPackDirectory, modname, DIRECTORY_SEPARATOR_STR)
+		    : StrCat(paths::PrefPath(), "mods" DIRECTORY_SEPARATOR_STR, modname, DIRECTORY_SEPARATOR_STR);
 		if (DirectoryExists(targetPath)) {
 			OverridePaths.emplace_back(targetPath);
 #ifndef UNPACKED_MPQS
 			hasLooseOverride[i] = true;
 #endif
 		}
+		if (chosenSoundPack)
+			continue;
 		targetPath = StrCat(paths::BasePath(), "mods" DIRECTORY_SEPARATOR_STR, modname, DIRECTORY_SEPARATOR_STR);
 		if (DirectoryExists(targetPath)) {
 			OverridePaths.emplace_back(targetPath);
@@ -857,6 +895,17 @@ void LoadModArchives(std::span<const std::string_view> modnames)
 	auto paths = GetMPQSearchPaths();
 	for (size_t i = 0; i < activeMods.size(); ++i) {
 		const std::string_view modname = activeMods[i];
+		if (!SoundPackDirectory.empty() && IsSoundPackModName(modname)) {
+			// A chosen sound folder replaces the packed sound packs too: their MPQs are not read.
+#ifdef UNPACKED_MPQS
+			// An unpacked build reads a mod as a folder, so the chosen folder of the pack is registered in its place.
+			const std::string chosenDirectory = StrCat(SoundPackDirectory, modname, DIRECTORY_SEPARATOR_STR);
+			if (DirectoryExists(chosenDirectory))
+				MpqArchives[priority] = chosenDirectory;
+#endif
+			priority++;
+			continue;
+		}
 		const std::string mpqName = StrCat("mods" DIRECTORY_SEPARATOR_STR, modname);
 #ifdef UNPACKED_MPQS
 		LoadMPQ(paths, mpqName, priority);

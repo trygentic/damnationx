@@ -27,8 +27,10 @@
 #include "utils/str_cat.hpp"
 #include "utils/string_or_view.hpp"
 
-#ifndef UNPACKED_MPQS
+// ReadModManifestByName below returns ModManifest in every build (loose mods carry a manifest too), so its
+// definition is included in every build; only the MPQ reader is packed-only.
 #include "mods/mod_identity.h"
+#ifndef UNPACKED_MPQS
 #include "mpq/mpq_reader.hpp"
 #endif
 
@@ -282,6 +284,18 @@ AssetRef FindAsset(std::string_view filename);
  */
 void SetHdAssetDirectory(std::string_view directory);
 const std::string &GetHdAssetDirectory();
+
+/**
+ * @brief Folder with the imported Diablo II sound packs (`d2sounds`, `d2r-sounds-classic`, `d2r-sounds-advanced`) that
+ * replaces `<pref path>/mods/` for them, e.g. an existing import chosen with `--sound-dir`. The packs are read in place:
+ * nothing is copied. While it is set, an in-game import writes the packs here as well, and `<pref path>/mods/` is
+ * not read for them. Empty (the default) reads the packs from the managed mods folder.
+ */
+void SetSoundPackDirectory(std::string_view directory);
+/** The sound pack folder with a trailing path separator, or an empty string when the managed mods folder is used. */
+const std::string &GetSoundPackDirectory();
+/** True for the names of the imported Diablo II sound packs (`d2sounds`, `d2r-sounds-classic`, `d2r-sounds-advanced`). */
+bool IsSoundPackModName(std::string_view name);
 
 /**
  * @brief Whether the hero voices (`sfx\warrior\`, `sfx\rogue\`, `sfx\sorceror\`, `sfx\monk\`) may come from the

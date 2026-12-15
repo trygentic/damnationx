@@ -81,11 +81,22 @@ void DiscoverMods()
 		modNames.insert("hf");
 	}
 
+	// A chosen sound folder (--sound-dir) is the only source of the imported sound packs: they are found there or not at all.
+	const std::string &soundPackDirectory = GetSoundPackDirectory();
+	if (!soundPackDirectory.empty() && DirectoryExists(soundPackDirectory.c_str())) {
+		for (const std::string &soundPack : ListDirectories(soundPackDirectory.c_str())) {
+			if (IsSoundPackModName(soundPack) && FileExists(StrCat(soundPackDirectory, soundPack, DIRECTORY_SEPARATOR_STR, "manifest.ini").c_str()))
+				modNames.insert(soundPack);
+		}
+	}
+
 	// Check if the mods directory exists.
 	const std::string modsPath = StrCat(paths::PrefPath(), "mods");
 	if (DirectoryExists(modsPath.c_str())) {
 		// Find unpacked mods
 		for (const std::string &modFolder : ListDirectories(modsPath.c_str())) {
+			if (!soundPackDirectory.empty() && IsSoundPackModName(modFolder))
+				continue;
 			// Only consider this folder if the init.lua file exists,
 			// or the manifest.ini of a mod that only has assets (such as an imported sound pack).
 			const std::string modScriptPath = modsPath + DIRECTORY_SEPARATOR_STR + modFolder + DIRECTORY_SEPARATOR_STR + "lua" + DIRECTORY_SEPARATOR_STR + "mods" + DIRECTORY_SEPARATOR_STR + modFolder + DIRECTORY_SEPARATOR_STR + "init.lua";
@@ -101,7 +112,10 @@ void DiscoverMods()
 			if (!modMpq.ends_with(".mpq"))
 				continue;
 
-			modNames.insert(modMpq.substr(0, modMpq.size() - 4));
+			const std::string modName = modMpq.substr(0, modMpq.size() - 4);
+			if (!soundPackDirectory.empty() && IsSoundPackModName(modName))
+				continue;
+			modNames.insert(modName);
 		}
 	}
 

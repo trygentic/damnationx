@@ -3253,6 +3253,39 @@ bool ApplyAsyncStoreTransaction(Player &player, AsyncStoreAction action, unsigne
 			item = &player.SpdList[index - INVITEM_BELT_FIRST];
 		break;
 	}
+	// The page a request was made from can predate this player's previous request, which moved items when it landed: a
+	// sale fills its slot with the last item, a purchase closes up the stock, a payment can empty a gold pile. Where the
+	// row or slot no longer holds the item, find it by its seed.
+	if (item == nullptr || item->isEmpty() || item->_iSeed != seed) {
+		const auto find = [&](auto &items, size_t count, unsigned first) {
+			for (size_t i = 0; i < count; ++i) {
+				if (!items[i].isEmpty() && items[i]._iSeed == seed) {
+					index = first + static_cast<unsigned>(i);
+					item = &items[i];
+					return true;
+				}
+			}
+			return false;
+		};
+		switch (action) {
+		case AsyncStoreAction::SmithBuy: find(SmithItems, SmithItems.size(), 0); break;
+		case AsyncStoreAction::PremiumBuy: find(PremiumItems, PremiumItems.size(), 0); break;
+		case AsyncStoreAction::WitchBuy: find(WitchItems, WitchItems.size(), 0); break;
+		case AsyncStoreAction::HealerBuy: find(HealerItems, HealerItems.size(), 0); break;
+		case AsyncStoreAction::SmithSell:
+		case AsyncStoreAction::WitchSell:
+			if (!find(player.InvList, player._pNumInv, INVITEM_INV_FIRST))
+				find(player.SpdList, MaxBeltItems, INVITEM_BELT_FIRST);
+			break;
+		case AsyncStoreAction::Repair:
+		case AsyncStoreAction::Identify:
+		case AsyncStoreAction::Recharge:
+			if (!find(player.InvBody, NUM_INVLOC, 0))
+				find(player.InvList, player._pNumInv, INVITEM_INV_FIRST);
+			break;
+		default: break;
+		}
+	}
 	if (action == AsyncStoreAction::RepairAll) {
 		int cost = 0;
 		auto due = [](const Item &i) { if (i.isEmpty() || i._iMaxDur == DUR_INDESTRUCTIBLE || i._iMaxDur <= i._iDurability) return 0; return std::max(1, i._ivalue * (i._iMaxDur - i._iDurability) / std::max(1, i._iMaxDur * 2)); };

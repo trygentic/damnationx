@@ -28,9 +28,20 @@ namespace devilution {
 
 namespace {
 
+/**
+ * @brief The folder that holds the sound packs, with a trailing separator: the chosen folder (`--sound-dir`) when
+ * there is one, so that an import, the "imported" check and the sounds the game reads all use the same folder.
+ */
+std::string SoundPackRoot()
+{
+	if (!GetSoundPackDirectory().empty())
+		return GetSoundPackDirectory();
+	return StrCat(paths::PrefPath(), "mods" DIRECTORY_SEPARATOR_STR);
+}
+
 std::string ModPath(SoundPack pack)
 {
-	return StrCat(paths::PrefPath(), "mods" DIRECTORY_SEPARATOR_STR, SoundPackModName(pack), DIRECTORY_SEPARATOR_STR);
+	return StrCat(SoundPackRoot(), SoundPackModName(pack), DIRECTORY_SEPARATOR_STR);
 }
 
 std::string ManifestPath(SoundPack pack)
@@ -289,7 +300,7 @@ int D2SoundImporter::Step(std::chrono::steady_clock::duration budget)
 			return 100;
 		}
 		result_.installPath = *installPath;
-		sink_ = std::make_unique<D2SoundDirectorySink>(StrCat(paths::PrefPath(), "mods"));
+		sink_ = std::make_unique<D2SoundDirectorySink>(SoundPackRoot());
 		job_ = std::make_unique<D2SoundImportJob>(result_.source, *installPath, LoadSoundMaps(), *sink_);
 		// Finding the install can take a while, so we return to update the progress dialog.
 		return 1;

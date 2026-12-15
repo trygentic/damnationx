@@ -93,11 +93,15 @@ pub struct AssetReadiness {
     pub d2r_environment: AssetStatus,
     pub d2r_ui: AssetStatus,
     pub d2r_portal: AssetStatus,
+    pub d2_sounds: AssetStatus,
     pub d2r_sounds_classic: AssetStatus,
     pub d2r_sounds_remastered: AssetStatus,
 }
 
 pub const D2R_SOUND_PACKS: [&str; 2] = ["d2r-sounds-classic", "d2r-sounds-advanced"];
+
+/// The imported Diablo II sound pack. The game's own importer writes it (`--import-d2-sounds d2`, or Options > Audio).
+pub const D2_SOUND_PACK: &str = "d2sounds";
 
 /// Inspect the actual native pack, not a graphics cache or an import receipt.
 /// A manifest is the native importer's completion marker; audio bytes must also
@@ -881,6 +885,7 @@ pub fn inspect(paths: &AssetPaths) -> AssetReadiness {
         d2r_environment: status("env/env.resolved.json", "environment"),
         d2r_ui: status("ui/ui.resolved.json", "ui"),
         d2r_portal: status("vfx/town_portal/portal.resolved.json", "portal"),
+        d2_sounds: sound_status(D2_SOUND_PACK),
         d2r_sounds_classic: sound_status(D2R_SOUND_PACKS[0]),
         d2r_sounds_remastered: sound_status(D2R_SOUND_PACKS[1]),
     }
@@ -1282,6 +1287,28 @@ mod tests {
             assert!(sound_pack_status(root).unwrap_err().contains("link"));
         }
     }
+
+    #[test]
+    fn chosen_folder_readiness_is_checked_per_pack() {
+        let temp = tempfile::tempdir().unwrap();
+        let folder = temp.path().join("my sounds");
+        let pack = folder.join(D2_SOUND_PACK);
+        fs::create_dir_all(pack.join("sfx")).unwrap();
+        fs::write(pack.join("manifest.ini"), "[mod]\nname=fixture\n").unwrap();
+        let mut wave = vec![0u8; 44];
+        wave[..4].copy_from_slice(b"RIFF");
+        wave[8..12].copy_from_slice(b"WAVE");
+        fs::write(pack.join("sfx/swing.wav"), &wave).unwrap();
+        let readiness = inspect(&AssetPaths {
+            sound_mods: Some(folder.clone()),
+            ..Default::default()
+        });
+        assert!(readiness.d2_sounds.ready, "{}", readiness.d2_sounds.detail);
+        assert_eq!(readiness.d2_sounds.path, Some(pack));
+        assert!(!readiness.d2r_sounds_classic.ready);
+        assert!(!readiness.d2r_sounds_remastered.ready);
+    }
+
     #[test]
     fn rejects_cross_platform_traversal_and_device_paths() {
         for name in [

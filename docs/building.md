@@ -76,7 +76,13 @@ executable, and on macOS next to the `.app` bundle. Players unzip the HD pack's 
 The log says which folder was used (`WebGPU (Dawn): HD art folder ...`). Turning the setting off (it takes effect
 after a restart) keeps the classic art. Run options: `--hd` forces the HD floor, sprites, tiles and UI on (the
 browser's `?hdFloor=1&hdSprites=1&hdTiles=1&hdUi=1`) even with the setting off, `--hd-flag NAME` sets any other launch
-flag, `--hd-dir PATH` names the HD art folder instead of searching, and `--no-webgpu` presents with the SDL renderer.
+flag, `--hd-dir PATH` names the HD art folder instead of searching, `--sound-dir PATH` reads imported D2 and D2R sound
+packs in place from that folder instead of `<pref path>/mods` (the launcher copies nothing into it; while it is set, an
+in-game import (Options > Audio, or `--import-d2-sounds`) writes its pack into it even
+when the folder already holds one, replacing files of the same name, and a cancelled or
+failed import removes that pack's `manifest.ini`, so the pack reads as not imported until
+it is imported again; `<pref path>/mods` is not read for the sound packs), and
+`--no-webgpu` presents with the SDL renderer.
 If Dawn cannot start (no GPU or driver with Direct3D 12, Vulkan or Metal), the game falls back to the SDL renderer
 without HD art and, when an HD pack is installed, says so in the first game's message log. Classic SDL2 builds
 (without `DEVILUTIONX_WEBGPU`) cannot draw HD art at all; they log a warning and show the same kind of note when they
